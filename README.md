@@ -212,24 +212,41 @@ bus timings are correct.
 
 ## Hardware requirements
 
-- An original Ultimate II+ using the Intel/Altera Cyclone IV E
-  `EP4CE22F17C8` FPGA.
-- Do not use an Ultimate II+L. Its Lattice FPGA and hardware platform are not
-  supported by this Quartus project or bitstream.
-- A Commodore 128 for native C128-mode testing.
-- A CMD MMU SuperAdapter, or an electrically equivalent adapter such as the
-  [SuperCPU 128 MMU adapter from Corei64](https://corei64.com/shop/#supercpu128-mmu), for native
-  C128 behavior. Without one, the original card's required result is
-  SuperCPU 64 mode rather than native C128 mode.
-- A USB stick for persistent `.u2p` installation.
-- An Altera-compatible USB-Blaster and JTAG access for FPGA development only.
-- A stable C128 power supply and clean cartridge/adapter connections.
-- A legally obtained 128 KiB SuperCPU DOS 2.04 ROM, used locally to create a
-  personalized updater and for development builds.
+### For users
 
-Keep the standalone ROM outside the repository and do not commit it. The
-distributed template contains no ROM; the host injector authenticates it before
-creating a personalized `.u2p`.
+Everything needed to install and run the release kit. No FPGA toolchain or
+JTAG hardware is required.
+
+- An original Ultimate II+ using the Intel/Altera Cyclone IV E
+  `EP4CE22F17C8` FPGA. Do not use an Ultimate II+L; its Lattice FPGA and
+  hardware platform are not supported.
+- An original Commodore 64 or Commodore 128. Native C128 mode needs a
+  Commodore 128.
+- For native C128 mode, a CMD MMU SuperAdapter or an electrically equivalent
+  adapter such as the
+  [SuperCPU 128 MMU adapter from Corei64](https://corei64.com/shop/#supercpu128-mmu).
+  Without one, the original card's required result is SuperCPU 64 mode rather
+  than native C128 mode.
+- A USB stick for persistent `.u2p` installation.
+- A stable power supply and clean cartridge/adapter connections.
+- A legally obtained 128 KiB SuperCPU DOS 2.04 ROM, used locally to create
+  your personalized updater.
+
+The distributed template contains no ROM; the host injector authenticates your
+ROM before creating a personalized `.u2p`.
+
+### For developers
+
+Everything in the user list, plus:
+
+- An Altera-compatible USB-Blaster and JTAG access to the Ultimate II+ for
+  temporary FPGA programming and debugging.
+- A Commodore 128 with an MMU SuperAdapter for native C128-mode testing.
+- The same legally obtained ROM for development builds. Keep the standalone
+  ROM outside the repository and do not commit it.
+
+The required Quartus 18.1 toolchain and build steps are covered in
+[Building and Installing](BUILDING.md).
 
 ## Repository layout
 
