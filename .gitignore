@@ -1,0 +1,86 @@
+# Quartus outputs
+quartus/db/
+quartus/incremental_db/
+quartus/output_files/
+quartus/*.qws
+quartus/*.smsg
+quartus/nios/*/
+quartus/nios/*.sopcinfo
+quartus/.qsys_tmp/
+
+# Platform Designer transient files
+quartus/nios/.qsys_edit/
+
+# Generated build, sweep, and runtime logs. sweep.sh writes into
+# quartus/logs/; the directory is ignored wholesale so a stray non-.log
+# artefact in there does not get committed either.
+*.log
+quartus/logs/
+
+# Local hardware-debug captures and recovery scratch. These are useful on the
+# bench but are not project source and can contain large RAM/ROM dumps.
+/temp/
+/logs/
+/scratch-*
+/keep-patches/
+
+
+# Analysis files emitted directly into the Quartus project directory.
+/quartus/cr_ie_info.json
+/quartus/worst_path.rpt
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+sim/work/
+sim/transcript
+sim/vsim.wlf
+
+# ModelSim libraries/transcripts emitted by ad-hoc runs from Quartus source
+# directories. These are compiled databases, never RTL source.
+/quartus/work/
+/quartus/transcript
+/quartus/rtl/scpu128/wr/
+/quartus/rtl/scpu128/transcript
+/quartus/*.coldbak
+
+# ModelSim also emits these at the repository root when launched from here.
+/work/
+/transcript
+/vsim.wlf
+
+# Firmware build outputs
+firmware/boot/result/
+firmware/scpu128/result/
+
+# FPGA bitstreams. Reproducible from source: the .qsf records the SEED and
+# Quartus fitting is deterministic for a given source + seed + toolchain.
+# known_good/ stays on disk as the bench fallback - a broken machine needs a
+# SOF in seconds, not after a 30-minute sweep - it just is not carried in
+# git. Anything worth distributing goes out as a release.
+*.sof
+
+# Disk images are packaging, not source: tests/build.sh rebuilds
+# supercpu128.d81 from the .prg files in one command. The .prg files
+# themselves ARE tracked - they are small and let someone run a test
+# without a copy of 64tass.
+*.d81
+!tests/output/supercpu128.d81
+tests/**/*.lst
+
+# Local hardware recovery archives and simulation work.
+known_good/
+sim/work/
+sim/transcript
+sim/*.wlf
+!quartus/nios/ip/
+!quartus/nios/ip/**
+
+# Personalized release output contains the user's CMD ROM and must never be
+# committed. The tracked release kit contains only the zero-ROM .bin template.
+/release/ultimate-scpu128.u2p
+/release/ultimate-scpu128.u2p.sha256
+/release/supercpu.dos.2.04.bin

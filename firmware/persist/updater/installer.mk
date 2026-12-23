@@ -1,0 +1,110 @@
+
+CROSS	     = nios2-elf-
+ELFTYPE      = elf32-littlenios2
+ARCHITECTURE = nios2
+
+include ../../../common/environment.mk
+
+PRJ      =  scpu_install
+FINAL    =  $(RESULT)/$(PRJ).app $(RESULT)/$(PRJ).elf
+
+# Same runtime C closure the stock U2+ updater links, plus our two pure-C helpers
+# (preflight + its CRC32). The guarded writer is deliberately NOT linked; the write path is
+# the stock flash_buffer().
+SRCS_C   =	itu.c \
+			dump_hex.c \
+			assert.c \
+			profiler.c \
+			croutine.c \
+			event_groups.c \
+			list.c \
+			queue.c \
+			tasks.c \
+			timers.c \
+			port.c \
+			heap_3.c \
+			ff.c \
+			ffsystem.c \
+			ffunicode.c \
+			time.c \
+			mdio.c \
+			nios_main.c \
+			alt_malloc_lock.c \
+			alt_do_ctors.c \
+			preflight.c \
+			rom_patch.c \
+			u2p_manifest.c
+
+SRCS_CC	 =  memory.cc \
+			i2c_drv.cc \
+			codec.cc \
+			small_printf.cc \
+			flash.cc \
+			at45_flash.cc \
+			w25q_flash.cc \
+			s25fl_flash.cc \
+			pattern.cc \
+			config.cc \
+			filemanager.cc \
+			file_device.cc \
+			file_partition.cc \
+			filesystem_root.cc \
+			init_function.cc \
+			c64.cc \
+			screen.cc \
+			screen_vt100.cc \
+			keyboard_c64.cc \
+			keyboard_usb.cc \
+			keyboard_vt100.cc \
+			mystring.cc \
+			size_str.cc \
+			rtc_i2c.cc \
+			task_menu.cc \
+			userinterface.cc \
+			ui_elements.cc \
+			stream.cc \
+			host_stream.cc \
+			prog_flash.cc \
+			stream_uart.cc \
+			path.cc \
+			blockdev.cc \
+			blockdev_flash.cc \
+			disk.cc \
+			partition.cc \
+			file_system.cc \
+			diskio.cc \
+			directory.cc \
+			file.cc \
+			filesystem_fat.cc \
+			$(PRJ).cc
+
+VPATH +=	$(PATH_SW)/FreeRTOS/Source/portable/nios
+VPATH +=	$(PATH_SW)/portable/nios
+VPATH +=	$(PATH_SW)/nios_appl_bsp
+VPATH +=	$(PATH_SW)/nios_appl_bsp/HAL/inc
+VPATH +=	$(PATH_SW)/nios_appl_bsp/drivers/inc
+VPATH +=    $(PATH_SW)/application/update_u2p
+VPATH +=    $(PATH_SW)/application
+VPATH +=    $(ROMS)
+VPATH +=    .
+
+# c64.cc embeds the C64 character ROM (_chars_bin_start); nothing else from the stock
+# ROM/HTML/YAML payload set is referenced by our install path.
+SRCS_BIN = chars.bin
+
+SRCS_ASM = scpu_binaries.s
+
+SRCS_ASMS = port_asm.S
+
+PATH_INC =  $(addprefix -I, $(VPATH))
+OPTIONS  = -g -ffunction-sections -Os -DOS -DNIOS=1 -DSAFEMODE=1 -Wno-write-strings -mno-hw-div -mno-hw-mul -mno-hw-mulx -DRECOVERYAPP=1
+COPTIONS = $(OPTIONS) -std=gnu99
+CPPOPT   = $(OPTIONS) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fpermissive
+BSP      = $(PATH_SW)/nios_appl_bsp
+LINK 	 = ./linker.x
+LIBS2    = $(BSP)/libhal_bsp.a ../../../libs/nios2/lwip/result/liblwip.a
+LFLAGS   = --gc-sections -msys-crt0=$(BSP)/obj/HAL/src/crt0.o
+
+include ../../../common/rules.mk
+
+scpu_binaries.o: scpu128-bootfpga.pad scpu128-appl.pad

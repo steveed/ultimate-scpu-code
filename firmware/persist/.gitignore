@@ -1,0 +1,13 @@
+pack_app
+verify_app
+test_manifest
+*.exe
+*.o
+*.app
+tools/hex2bin
+tools/swap
+.ttool
+# installer build intermediates / generated artifacts
+result/
+*.pad
+updater/scpu_payload_info.h

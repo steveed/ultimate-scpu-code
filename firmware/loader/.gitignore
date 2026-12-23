@@ -1,0 +1,3 @@
+# Loader build outputs -- commit source/linker/tests only, never ELF/HEX/map/host exes.
+result/
+*.exe

@@ -1,0 +1,8 @@
+*.bat text eol=crlf
+
+# Release checksums authenticate the exact files an end user receives. Keep
+# these generated kit files byte-stable across Windows and POSIX checkouts.
+release/make-updater.bat -text
+release/make-updater.ps1 -text
+release/README.txt -text
+release/SHA256SUMS.txt -text

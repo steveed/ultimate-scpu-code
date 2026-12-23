@@ -1,0 +1,6 @@
+# ModelSim run artifacts from tb_handoff_clamp (see tb_handoff_clamp.vhd)
+modelsim.ini
+transcript
+vsim.wlf
+work/
+work_clamp/
