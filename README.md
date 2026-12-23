@@ -36,9 +36,10 @@ Demonstration videos on YouTube:
 - [Ultimate SuperCPU demo 3](https://www.youtube.com/watch?v=fhbV2F6GL8w)
 
 The project also has a hardware-validated Bank-1 updater and power-on flash
-loader for the original Ultimate II+. These are major end-to-end milestones,
-but the accelerator is not yet a finished or drop-in-compatible SuperCPU
-replacement.
+loader for the original Ultimate II+. The installation is reversible: running
+the official Ultimate updater restores the stock firmware. See
+[Restoring stock Ultimate II+ firmware](#restoring-stock-ultimate-ii-firmware)
+below.
 
 > **Hardware and warranty warning:** This project targets only the original
 > Cyclone IV-based Ultimate II+ cartridge. It is not compatible with the newer
@@ -73,6 +74,24 @@ power-on recovery no longer works, use the hardware-tested
 [Bank 0 deep-recovery runbook](docs/u2plus-bank0-recovery.md). That emergency
 procedure identifies the exact legacy recovery-enabled updater and preserves
 the SuperCPU installation in Bank 1.
+
+## Restoring stock Ultimate II+ firmware
+
+Installing Ultimate SuperCPU writes only Bank 1. The stock recovery image in
+Bank 0 is never touched, so the cartridge can be returned to official firmware
+with the official Ultimate updater:
+
+1. Obtain the official Ultimate II+ updater named `update_v3.15a.u2p` and copy
+   it to a USB stick.
+2. Disconnect any USB-Blaster; a connected JTAG programmer can interfere with
+   FPGA reconfiguration.
+3. Insert the stick and hold the **middle** cartridge button while powering
+   on. Bank 0 boots the stock recovery environment.
+4. Run `update_v3.15a.u2p` from the Ultimate menu to restore Bank 1.
+
+Use the same procedure if a SuperCPU installation is interrupted. The expected
+file size and SHA-256 digest of the official updater are listed in
+[Building and Installing](BUILDING.md#recovery-to-stock-ultimate-firmware).
 
 ## Project goals
 
