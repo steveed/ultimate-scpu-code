@@ -29,7 +29,11 @@ SuperAdapter and displays the original 80-column startup banner:
 16MB SUPERCPU DOS 2.04 (C)1997 CMD
 ```
 
-[Watch the Ultimate SuperCPU hardware demonstration on YouTube.](https://www.youtube.com/watch?v=Uxm9zocw4PA)
+Demonstration videos on YouTube:
+
+- [Ultimate SuperCPU demo 1](https://www.youtube.com/watch?v=Uxm9zocw4PA)
+- [Ultimate SuperCPU demo 2](https://www.youtube.com/watch?v=xKO5Xjew114)
+- [Ultimate SuperCPU demo 3](https://www.youtube.com/watch?v=fhbV2F6GL8w)
 
 The project also has a hardware-validated Bank-1 updater and power-on flash
 loader for the original Ultimate II+. These are major end-to-end milestones,
@@ -248,6 +252,16 @@ distributed under the same license.
 Bundled third-party components keep their own licenses. The P65C816 soft
 processor in `quartus/rtl/cpu/p65c816/` is MIT-licensed; see the license file
 in that directory.
+
+The `tests/` directory includes prebuilt Windows tools for convenience. They
+are not part of this project:
+
+- `c1541.exe` and `petcat.exe` are portions of the
+  [VICE](https://sourceforge.net/projects/vice-emu/) emulator project. Refer to
+  its SourceForge home for source code, licensing, documentation, and current
+  releases.
+- `64tass.exe` is the [64tass](https://sourceforge.net/projects/tass64/)
+  cross-assembler, also hosted on SourceForge.
 
 The CMD SuperCPU DOS ROM is not part of this repository and is not covered by
 this license.
