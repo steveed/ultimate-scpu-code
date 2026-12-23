@@ -22,8 +22,8 @@ continuing to use the computer's physical VIC-IIe, VDC, SID, CIAs, MMU, RAM,
 keyboard, and serial bus.
 
 **Project status:** active hardware development. The current implementation
-boots CMD SuperCPU DOS 2.04 on a physical C128 fitted with an MMU
-SuperAdapter and displays the original 80-column startup banner:
+boots CMD SuperCPU DOS 2.04 on a physical C128 fitted with an
+[MMU SuperAdapter](https://corei64.com/shop/#supercpu128-mmu) and displays the original 80-column startup banner:
 
 ```text
 16MB SUPERCPU DOS 2.04 (C)1997 CMD
@@ -47,8 +47,15 @@ below.
 > or warranty coverage from Gideon's Logic. This is experimental hardware;
 > build, flash, and use it entirely at your own risk.
 >
-> Native Commodore 128 mode requires an MMU SuperAdapter. It is not optional;
-> a genuine SuperCPU 128 without the adapter boots in SuperCPU 64 mode.
+> Native Commodore 128 mode requires an
+> [MMU SuperAdapter](https://corei64.com/shop/#supercpu128-mmu). It is not
+> optional; a genuine SuperCPU 128 without the adapter boots in SuperCPU 64
+> mode.
+
+> **Disclaimer:** I cannot be held responsible for any problems or issues you
+> face as a result of using this project. I will gladly attempt to assist if
+> you find yourself in a bind, but "Ultimately", the decision to perform this
+> mod is solely up to you.
 
 ## Build and installation
 
@@ -210,7 +217,8 @@ bus timings are correct.
 - Do not use an Ultimate II+L. Its Lattice FPGA and hardware platform are not
   supported by this Quartus project or bitstream.
 - A Commodore 128 for native C128-mode testing.
-- A CMD MMU SuperAdapter, or an electrically equivalent adapter, for native
+- A CMD MMU SuperAdapter, or an electrically equivalent adapter such as the
+  [SuperCPU 128 MMU adapter from Corei64](https://corei64.com/shop/#supercpu128-mmu), for native
   C128 behavior. Without one, the original card's required result is
   SuperCPU 64 mode rather than native C128 mode.
 - A USB stick for persistent `.u2p` installation.
