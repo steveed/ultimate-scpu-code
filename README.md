@@ -59,8 +59,22 @@ below.
 
 ## Build and installation
 
-See **[Building and Installing](BUILDING.md)** for the complete beginner guide.
-It covers:
+### For users: install the release kit
+
+If you only want to use Ultimate SuperCPU, follow
+**[release/README.txt](release/README.txt)**. No FPGA toolchain or source
+build is required:
+
+1. Place your legally obtained `supercpu.dos.2.04.bin` beside the checked-in
+   release kit in `release/`.
+2. Run `make-updater.bat`. It verifies and injects the ROM locally, producing
+   the self-contained `ultimate-scpu128.u2p`.
+3. Copy that file to a USB stick and run it from the Ultimate menu.
+
+### For developers: build from source
+
+See **[Building and Installing From Source](BUILDING.md)** for the complete
+beginner guide. It covers:
 
 - installing the required Quartus 18.1 toolchain;
 - placing and checking the legally obtained 128 KiB DOS ROM;
@@ -69,12 +83,7 @@ It covers:
 - persistent Bank-1 installation from USB; and
 - recovery to official Ultimate II+ firmware through the untouched Bank 0.
 
-For the shortest path to a tested installation, follow
-[release/README.txt](release/README.txt): place your legally obtained
-`supercpu.dos.2.04.bin` beside the checked-in release kit and run
-`make-updater.bat`. It verifies and injects the ROM locally, producing the
-self-contained `ultimate-scpu128.u2p` that goes on the USB stick. No FPGA
-toolchain or source build is required.
+### Deep recovery
 
 If the Ultimate-II+ recovery bank itself is damaged and the middle-button
 power-on recovery no longer works, use the hardware-tested
