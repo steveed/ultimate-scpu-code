@@ -3,10 +3,16 @@
 IMAGE  := u2pl-tools
 DOCKER := docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR):/work $(IMAGE)
 
-.PHONY: image probe clean
+.PHONY: image probe memtest memtest-sim clean
 
 probe: image
 	$(DOCKER) make -f probe/build.mk
+
+memtest: image
+	$(DOCKER) make -j4 -f memtest/build.mk
+
+memtest-sim: image
+	$(DOCKER) make -j4 -f memtest/build.mk sim
 
 image:
 	docker build -q -t $(IMAGE) .

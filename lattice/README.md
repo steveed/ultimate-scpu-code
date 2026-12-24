@@ -17,7 +17,26 @@ python3 lattice/tools/read_probe.py
 ```
 
 The build unpacks the finished bitstream and fails unless it drives exactly the
-pins listed in `probe/check_drivers.py`.
+pins listed in `probe/drivers.txt`.
+
+## Memory test
+
+Calibrates the DDR2 memory and tests all 64 MB for ever, with a small RISC-V
+CPU. Uses the upstream Lattice memory controller (`rtl/upstream`) and, like the
+probe, never drives the expansion port.
+
+```sh
+make -C lattice memtest-sim                # firmware against a faulty memory model
+make -C lattice memtest                    # container build
+openFPGALoader -c usb-blaster -m lattice/build/memtest/memtest.bit
+python3 lattice/tools/read_memtest.py
+```
+
+`LED_CARTn` blinks while the system clock runs; `LED_SDACTn` lights once the
+memory interface has started. The first pass covers only 1 MB; later ones cover
+everything. The simulation does not model the DDR2 pins or their start-up.
+
+## JTAG header
 
 JTAG is on the 14-pin header the WiFi module normally occupies: 1 GND, 3 TMS,
 5 TDI, 7 TCK, 9 TDO, 13 +3.3 V. The even-numbered signals are 1.8 V.
