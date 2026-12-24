@@ -10,6 +10,12 @@ after the line of design.v that it came from.
 If the design has several global buffers on one clock, the difference in arrival
 at them is taken off every slack and must stay below what a register-to-register
 path always takes, or data could race the later clock.
+Registers on different clocks must meet the shorter period if the clocks belong
+together, since their edges coincide; between families nothing is checked. The
+optional CLOCKS = [(net-regex, period-ns, family)] says which is which, and
+IGNORE = [(start-regex, end-regex, reason)] leaves out paths that do not matter.
+CROSSING_MARGIN is taken off the time between two clocks. PINS = [(name,
+start-regex, end-regex, ns)] bounds the way to output pins, without the pads.
 rules.py defines GROUPS = [(name, start-regex, end-regex, clocks)]; the first
 group that matches a start and end decides, and anything else gets one clock."""
 import collections, re, sys
@@ -22,7 +28,28 @@ exec(open(rules).read(), ns)
 GROUPS = [(n, re.compile(a), re.compile(b), c) for n, a, b, c in ns["GROUPS"]]
 
 
-identity = name_all(top_module(netlist)[1], verilog)
+top = top_module(netlist)[1]
+identity = name_all(top, verilog)
+# Name pads after their ports, as nextpnr does those that it adds itself.
+port_of = {bit: name + (f"[{i}]" if len(p["bits"]) > 1 else "")
+           for name, p in top["ports"].items() for i, bit in enumerate(p["bits"])}
+identity.update({name: port_of[c["connections"]["B"][0]] + "$tr_io"
+                 for name, c in top["cells"].items() if c["type"] == "TRELLIS_IO"})
+CLOCKS = [(re.compile(n), p, f) for n, p, f in ns.get("CLOCKS", [])]
+IGNORE = [(re.compile(a), re.compile(b)) for a, b, _ in ns.get("IGNORE", [])]
+net_names = collections.defaultdict(list)
+for name, net in top["netnames"].items():
+    for bit in net["bits"]:
+        net_names[bit].append(name)
+
+
+def clock_of(inst, port):
+    """(period, family) of the clock at a pin."""
+    bits = top["cells"].get(inst.replace("\\", ""), {}).get("connections", {}).get(port)
+    for regex, p, family in CLOCKS:
+        if bits and any(regex.search(n) for n in net_names[bits[0]]):
+            return p, family
+    return period, "main"
 
 
 def who(pin):
@@ -56,6 +83,7 @@ def worst(*triples):
 root = tree(tokens(sdf))[0]
 scale = 1.0
 wires, arcs, launch, setup = collections.defaultdict(list), collections.defaultdict(list), {}, {}
+clocks_at = {}                  # {pin: (period, family)}
 falling = set()                 # pins launched or captured by a falling edge
 for item in root[1:]:
     if item[0] == "TIMESCALE":
@@ -71,6 +99,7 @@ for item in root[1:]:
         pin = f"{inst}/{c[1][1]}"
         setup[pin] = max(setup.get(pin, -9), worst(c[3]) * scale)
         edge[c[2][1]] = c[2][0]
+        clocks_at[pin] = clock_of(inst, c[2][1])
         if c[2][0] == "negedge":
             falling.add(pin)
     for part in item:
@@ -82,6 +111,7 @@ for item in root[1:]:
                     out = f"{inst}/{d[2]}"
                     if re.match(r"W?CLK|WCK", d[1]):
                         launch[out] = max(launch.get(out, 0), worst(*d[3:]) * scale)
+                        clocks_at[out] = clock_of(inst, d[1])
                         if edge.get(d[1]) == "negedge":
                             falling.add(out)
                     else:
@@ -119,36 +149,52 @@ def arrivals(starts):
     return at, via
 
 
-# Global buffers that split_clock.py put on one clock.
+# Global buffers fed from one source: nextpnr's own and those of split_clock.py.
+BUFFER = r"(_buffer|\$gbuf\$[^/]*)/"
 LONGEST_SKEW = 0.4              # ns; ECP5 clock-to-Q alone is about 0.5
 sources = collections.defaultdict(list)
 for start, ends in wires.items():
     for end, d in ends:
-        if re.search(r"_buffer/CLKI$", end):
-            sources[start].append(d)
-        if re.search(r"_buffer/CLKO$", start) and re.search(r"_buffer/CLKI$", end):
+        if re.search(BUFFER + "CLKI$", end):
+            sources[start.rsplit("/", 1)[0]].append(d)      # all outputs of a PLL
+        if re.search(BUFFER + "CLKO$", start) and re.search(BUFFER + "CLKI$", end):
             sys.exit(f"{end} is fed by another buffer")
 skew = max((max(d) - min(d) for d in sources.values()), default=0.0)
 
 # One pass per set of starts that the rules treat alike.
 classes = collections.defaultdict(dict)
 for pin, d in launch.items():
-    classes[tuple(bool(a.search(who(pin))) for _, a, _, _ in GROUPS), pin in falling][pin] = d
-result, late = {}, collections.defaultdict(dict)
-for (key, fell), starts in classes.items():
+    skip = tuple(bool(a.search(who(pin))) for a, _ in IGNORE)
+    classes[tuple(bool(a.search(who(pin))) for _, a, _, _ in GROUPS), pin in falling,
+            clocks_at[pin], skip][pin] = d
+result, late, apart = {}, collections.defaultdict(dict), collections.Counter()
+for (key, fell, (p_from, family), skip), starts in classes.items():
     at, via = arrivals(starts)
     for pin, s in setup.items():
         if pin not in at:
+            continue
+        p_to, other = clocks_at[pin]
+        if other != family:
+            apart[f"{family} to {other}"] += 1
+            continue
+        if any(hit and b.search(who(pin)) for hit, (_, b) in zip(skip, IGNORE)):
             continue
         for hit, (name, _, b, clocks) in zip(key, GROUPS):
             if hit and b.search(who(pin)):
                 break
         else:
             name, clocks = "everything else", 1
+        unit = min(p_from, p_to)
+        margin = 0.0 if p_from == p_to else ns.get("CROSSING_MARGIN", 0.0)
+        if p_from != p_to:
+            name += f", {p_from:g} to {p_to:g} ns clock"
+        elif p_from != period:
+            name += f", {p_from:g} ns clock"
         if fell != (pin in falling):
             name, clocks = name + ", opposite edge", clocks - 0.5
-        need = at[pin] + s + skew
-        if need > clocks * period:
+        need = at[pin] + s + skew + margin
+        limit = clocks * unit
+        if need > limit:
             end = re.sub(r"\[.*|/.*", "", who(pin))
             n = pin
             while n in via:
@@ -159,7 +205,26 @@ for (key, fell), starts in classes.items():
             while n in via:
                 n = via[n]
                 path.append(n)
-            result[name] = (need, clocks, path[::-1])
+            result[name] = (need, limit, path[::-1])
+# Pads have no cell of their own in the graph: a path starts at O, ends at I or T.
+pads = {n for n in wires if re.search(r"\$tr_io/O$", who(n))}
+outs = {e for ends in wires.values() for e, _ in ends if re.search(r"\$tr_io/[IT]$", who(e))}
+pins = []
+for name, a, b, limit in ns.get("PINS", []):
+    if not any(re.search(b, f"{p}$tr_io/T") for p in port_of.values()):
+        continue                        # a design without these pins
+    starts = {p: d for p, d in {**dict.fromkeys(pads, 0.0), **launch}.items() if re.search(a, who(p))}
+    if a == ".":
+        starts = launch
+    at, via = arrivals(starts)
+    ends = [e for e in outs if e in at and re.search(b, who(e))]
+    if not ends:
+        sys.exit(f"no path for the pin rule: {name}")
+    end = max(ends, key=at.get)
+    n = end
+    while n in via:
+        n = via[n]
+    pins.append((limit - at[end], name, at[end], limit, who(n), who(end), len(ends)))
 unknown = sum(k == v for k, v in identity.items())
 if unknown:
     print(f"{unknown} registers could not be named")
@@ -167,11 +232,17 @@ print(f"{len(launch)} register outputs, {len(setup)} register inputs")
 bad = skew > LONGEST_SKEW
 if sources:
     print(f"{'FAIL' if bad else 'ok  '} clock buffers {skew:.2f} ns apart, limit {LONGEST_SKEW}")
-for name, (need, clocks, path) in sorted(result.items(), key=lambda x: x[1][1] * period - x[1][0]):
-    slack = clocks * period - need
+for name, (need, limit, path) in sorted(result.items(), key=lambda x: x[1][1] - x[1][0]):
+    slack = limit - need
     bad |= slack < 0
-    print(f"{'FAIL' if slack < 0 else 'ok  '} {name}: {need:.1f} ns of {clocks * period:.0f}, slack {slack:.1f}")
+    print(f"{'FAIL' if slack < 0 else 'ok  '} {name}: {need:.1f} ns of {limit:g}, slack {slack:.1f}")
     print(f"      {who(path[0])}\n   -> {who(path[-1])}  ({len(path) // 2 - 1} levels)")
+for slack, name, need, limit, start, end, count in pins:
+    bad |= slack < 0
+    print(f"{'FAIL' if slack < 0 else 'ok  '} pins, {name}: {need:.1f} ns of {limit:g}, slack {slack:.1f}")
+    print(f"      {start}\n   -> {end}  (worst of {count})")
+if apart:
+    print("not checked, unrelated clocks:", ", ".join(f"{k} ({n})" for k, n in apart.items()))
 for name, ends in late.items():
     print(f"\nlate, {name}:")
     for end, (need, start) in sorted(ends.items(), key=lambda x: -x[1][0]):
