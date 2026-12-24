@@ -5,15 +5,15 @@ Reads the unpacked .bit, not the design's own reports. The pre-pack config is
 used only to recognise decoder aliases on the top edge (see below)."""
 import json, re, sys
 
-ALLOWED = {"SLOT_BUFFER_EN", "SLOT_DRV_RST", "IEC_ATN_O", "IEC_DATA_O", "IEC_CLOCK_O",
-           "IEC_RESET_O", "IEC_SRQ_O", "SPEAKER_ENABLE", "ULPI_RESET", "ETH_RESETn",
-           "SDRAM_CKE", "FLASH_CSn", "LED_DISKn", "LED_CARTn", "LED_SDACTn", "LED_MOTORn"}
 DB = "/usr/share/trellis/database/ECP5/LFE5U-25F/iodb.json"
 
-unpacked, prepack, lpf = sys.argv[1:]
+unpacked, prepack, lpf, allowed = sys.argv[1:]
+ALLOWED = set(open(allowed).read().split())
 site = {s: n for n, s in re.findall(r'LOCATE COMP "([^"]+)" SITE "(\w+)"', open(lpf).read())}
-pads = {(v["row"], v["col"], v["pio"]): b
-        for b, v in json.load(open(DB))["packages"]["CABGA256"].items()}
+db = json.load(open(DB))
+pads = {(v["row"], v["col"], v["pio"]): b for b, v in db["packages"]["CABGA256"].items()}
+vref = {pads.get((m["row"], m["col"], m["pio"])) for m in db["pio_metadata"]
+        if m.get("function", "").startswith("VREF1_")} - {None}
 
 
 def entries(path):
@@ -43,6 +43,7 @@ def pad(tile, pio):
 
 before = set(entries(prepack))
 driven, inputs, bad = set(), set(), []
+ref, drive_bits = set(), set()
 for tile, pio, base in entries(unpacked):
     b = pad(tile, pio)
     if b is None:
@@ -52,12 +53,22 @@ for tile, pio, base in entries(unpacked):
             continue
         bad.append(f"unmapped {tile} PIO{pio} {base}")
         continue
+    # nextpnr turns a bank's VREF pin into a reference input by setting an output
+    # mode in the first of the pad's two tiles only. The bits that switch the
+    # output on are in the other one, PICR0 (A, B) or PICR2/MIB_CIB (C, D).
+    if b in vref and ":PICR1" in tile and base.startswith("OUTPUT_SSTL"):
+        ref.add(b)
+        continue
+    if b in vref:
+        drive_bits.add(b)
     (inputs if base.startswith("INPUT") else driven).add(site.get(b, "ball " + b))
 
 print("driven:", ", ".join(sorted(driven)))
 bad += ["not allowed to drive " + n for n in sorted(driven - ALLOWED)]
 bad += ["expected driver missing: " + n for n in sorted(ALLOWED - driven)]
 bad += ["not configured as input: " + n for n in sorted(set(site.values()) - ALLOWED - inputs)]
+bad += [f"VREF pin {b} has its driver on" for b in sorted(ref & drive_bits)]
+print("reference inputs:", ", ".join(sorted(ref)) or "none")
 print("inputs:", len(inputs - driven))
 print("\n".join(bad) if bad else "OK")
 sys.exit(1 if bad else 0)

@@ -18,7 +18,8 @@ $(B)/u2pl_probe.bit: $(B)/u2pl_probe.config
 	ecppack --idcode 0x41111043 $< $@
 
 # Independent safety check on the packed bitstream: which pins can it drive?
-$(B)/drivers.txt: $(B)/u2pl_probe.bit probe/check_drivers.py probe/u2pl_probe.lpf
+$(B)/drivers.txt: $(B)/u2pl_probe.bit tools/check_drivers.py probe/u2pl_probe.lpf probe/drivers.txt
 	ecpunpack $< $(B)/unpacked.config
-	python3 probe/check_drivers.py $(B)/unpacked.config $(B)/u2pl_probe.config probe/u2pl_probe.lpf > $@.tmp; \
+	python3 tools/check_drivers.py $(B)/unpacked.config $(B)/u2pl_probe.config probe/u2pl_probe.lpf \
+	    probe/drivers.txt > $@.tmp; \
 	    r=$$?; cat $@.tmp; [ $$r = 0 ] && mv $@.tmp $@
