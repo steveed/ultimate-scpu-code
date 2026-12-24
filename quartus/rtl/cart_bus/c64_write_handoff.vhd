@@ -2,6 +2,13 @@ library ieee;
 use ieee.std_logic_1164.all;
 
 entity c64_write_handoff is
+generic (
+    -- phi2_pipe taps for the shortest setting of each delay. The defaults are
+    -- the measured ones for a 250 MHz clock_4x, which the times quoted in this
+    -- file assume; a tap k acts (k+1) clocks after the raw edge.
+    g_tap_d011_write : natural := 7;
+    g_tap_rwn_hold   : natural := 3;
+    g_tap_bus_hold   : natural := 4 );
 port (
     clock_4x      : in  std_logic;
     reset         : in  std_logic;
@@ -82,13 +89,13 @@ begin
                 d011_addr_early_i <= d011_armed and phi2_pipe(1);
                 case d011_start_select is
                 when "00" =>
-                    d011_write_early_i <= d011_armed and phi2_pipe(7);
+                    d011_write_early_i <= d011_armed and phi2_pipe(g_tap_d011_write);
                 when "01" =>
-                    d011_write_early_i <= d011_armed and phi2_pipe(8);
+                    d011_write_early_i <= d011_armed and phi2_pipe(g_tap_d011_write + 1);
                 when "10" =>
-                    d011_write_early_i <= d011_armed and phi2_pipe(9);
+                    d011_write_early_i <= d011_armed and phi2_pipe(g_tap_d011_write + 2);
                 when others =>
-                    d011_write_early_i <= d011_armed and phi2_pipe(10);
+                    d011_write_early_i <= d011_armed and phi2_pipe(g_tap_d011_write + 3);
                 end case;
             end if;
 
@@ -97,20 +104,20 @@ begin
             -- removing the selector and shared high-fanout hold cone from
             -- the constrained paths to the slot pins.
             if delay_select(0) = '0' then
-                rwn_low_hold_i <= write_latched and phi2_pipe(3);
+                rwn_low_hold_i <= write_latched and phi2_pipe(g_tap_rwn_hold);
             else
-                rwn_low_hold_i <= write_latched and phi2_pipe(4);
+                rwn_low_hold_i <= write_latched and phi2_pipe(g_tap_rwn_hold + 1);
             end if;
 
             case delay_select is
             when "00" =>
-                bus_hold_i <= write_latched and phi2_pipe(5);
+                bus_hold_i <= write_latched and phi2_pipe(g_tap_bus_hold + 1);
             when "01" =>
-                bus_hold_i <= write_latched and phi2_pipe(6);
+                bus_hold_i <= write_latched and phi2_pipe(g_tap_bus_hold + 2);
             when "10" =>
-                bus_hold_i <= write_latched and phi2_pipe(4);
+                bus_hold_i <= write_latched and phi2_pipe(g_tap_bus_hold);
             when others =>
-                bus_hold_i <= write_latched and phi2_pipe(5);
+                bus_hold_i <= write_latched and phi2_pipe(g_tap_bus_hold + 1);
             end case;
 
             if reset = '1' then
@@ -139,10 +146,10 @@ begin
     -- The four settings split the successful 125 MHz interval into early/late
     -- halves and test either a 4 ns or 8 ns address/data release guard.
     with delay_select select
-        bus_tap <= phi2_pipe(6) when "00",
-                   phi2_pipe(7) when "01",
-                   phi2_pipe(5) when "10",
-                   phi2_pipe(6) when others;
+        bus_tap <= phi2_pipe(g_tap_bus_hold + 2) when "00",
+                   phi2_pipe(g_tap_bus_hold + 3) when "01",
+                   phi2_pipe(g_tap_bus_hold + 1) when "10",
+                   phi2_pipe(g_tap_bus_hold + 2) when others;
 
     rwn_low_hold <= enable and rwn_low_hold_i;
     bus_hold     <= enable and bus_hold_i;
