@@ -36,6 +36,22 @@ python3 lattice/tools/read_memtest.py
 memory interface has started. The first pass covers only 1 MB; later ones cover
 everything. The simulation does not model the DDR2 pins or their start-up.
 
+## Bus listener
+
+Records the expansion port without driving it. This is the first image that can
+connect the slot buffers (`SLOT_BUFFER_EN`); it does so only while
+`read_bus.py` is recording, and every bus line is an input.
+
+```sh
+make -C lattice listen-sim
+make -C lattice listen
+openFPGALoader -c usb-blaster -m lattice/build/listen/listen.bit
+python3 lattice/tools/read_bus.py
+```
+
+Measured on a C128: `SLOT_PHI2` arrives inverted, so the CPU owns the bus while
+the pin is **low**.
+
 ## JTAG header
 
 JTAG is on the 14-pin header the WiFi module normally occupies: 1 GND, 3 TMS,
