@@ -69,7 +69,7 @@ $(B)/drivers.txt: $(B)/memtest.bit tools/check_drivers.py memtest/drivers.txt
 SIMS := $(addprefix $(B)/sim/fault,0 1 2)
 sim: $(SIMS)
 
-$(B)/sim/tb_memtest: $(CPU) memtest/sim/tb_memtest.vhd
+$(B)/sim/tb_memtest: $(CPU) sim/jtagg_model.vhd memtest/sim/tb_memtest.vhd
 	mkdir -p $(B)/sim
 	ghdl -a --std=08 -frelaxed --workdir=$(B)/sim $^
 	cd $(B)/sim && ghdl -e --std=08 -frelaxed tb_memtest
