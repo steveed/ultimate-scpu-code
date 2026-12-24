@@ -52,21 +52,41 @@ python3 lattice/tools/read_bus.py
 Measured on a C128: `SLOT_PHI2` arrives inverted, so the CPU owns the bus while
 the pin is **low**.
 
-## SuperCPU core
+## SuperCPU
 
-There is no image to load yet. The core is shared with the Cyclone build in
-`../quartus`, where its options default to what they were. It runs at 50 MHz here
-instead of 62.5, and with `g_register_access`: the 65816's address is registered
-before it is decoded, which costs one clock for everything except a correctly
-predicted fetch.
+Not yet run on a board. The core, bus logic and firmware are shared with the Cyclone
+build in `../quartus` and `../firmware`, where their options default to what they
+were. What differs here:
 
-    make scpu-trial     # places the core alone; does it meet 50 MHz?
-    make scpu-sim       # random programs with and without g_register_access
+- 50/100/200 MHz instead of 62.5/125/250, so bus delays are set to the nearest equal
+  time. The points at which reads are sampled will need tuning on the board.
+- `g_register_access`: the 65816's address is registered before it is decoded, which
+  costs one clock for everything except a correctly predicted fetch.
+- A RISC-V replaces the Nios. `scpu/fw/platform.c` calibrates the DDR2 and takes the
+  ROM over JTAG, then the shared firmware starts.
 
-The 65816 needs two clocks for its own paths, as in `quartus/ultimate-scpu128.sdc`.
-nextpnr cannot express that, so `tools/split_clock.py` gives those registers a
-second buffer on the same clock and `tools/check_timing.py` verifies every path
-and the skew between the buffers. Trust that check, not nextpnr's own summary.
+Build and test:
+
+    make scpu               # build/scpu/scpu.bit, from the best of six seeds
+    make scpu-system-sim    # the design with its firmware next to a model C128
+    make scpu-sim           # random programs with and without g_register_access
+    make scpu-trial         # places the core alone
+
+Loading the image drives nothing on the expansion port. That takes both the firmware
+and an arm command, which only `run` sends. Supply your own SuperCPU DOS 2.04 ROM:
+
+    openFPGALoader -c usb-blaster -m build/scpu/scpu.bit
+    python3 tools/scpu.py status
+    python3 tools/scpu.py load supercpu.dos.2.04.bin
+    python3 tools/scpu.py run        # takes over the C128
+    python3 tools/scpu.py release    # lets go of it
+
+Timing: trust `tools/check_timing.py` (`build/scpu/timing.txt`), not nextpnr's own
+summary. nextpnr cannot express the 65816's two-clock paths, for which
+`tools/split_clock.py` makes a second buffer on the same clock, and it ignores paths
+between clocks and to pins. `tools/place_pins.py` keeps the last gate of each bus pin
+beside its pad. Even so, the bus is released later after PHI2 than on the Cyclone,
+which matters in C64 mode.
 
 ## JTAG header
 
