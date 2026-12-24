@@ -3,7 +3,7 @@
 IMAGE  := u2pl-tools
 DOCKER := docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR):/work $(IMAGE)
 
-.PHONY: image probe memtest memtest-sim listen listen-sim scpu-trial scpu-sim clean
+.PHONY: image probe memtest memtest-sim listen listen-sim scpu scpu-trial scpu-sim scpu-system-sim clean
 
 probe: image
 	$(DOCKER) make -f probe/build.mk
@@ -29,6 +29,12 @@ scpu-trial: image
 
 scpu-sim: image
 	$(SCPU) sim
+
+scpu: image
+	$(SCPU) image
+
+scpu-system-sim: image
+	$(SCPU) system-sim
 
 image:
 	docker build -q -t $(IMAGE) .

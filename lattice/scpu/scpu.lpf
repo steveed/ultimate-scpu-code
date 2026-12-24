@@ -1,0 +1,3 @@
+# Added to probe/u2pl_probe.lpf and memtest/sdram.lpf.
+FREQUENCY NET "sys_clock_main" 50 MHZ;
+FREQUENCY NET "cpu_clock" 25 MHZ;
