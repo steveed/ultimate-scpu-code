@@ -5,16 +5,19 @@ Cyclone memory block type. Usage: quartus_compat.py in.vhd > out.vhd"""
 import re, sys
 
 D = "(others => '-')"
-OTHERS = {                      # what each such branch leaves unassigned
-    "AddrGen": [f"NewAAL <= {D};", f"NewAAH <= {D};"],
-    "ALU": [f"IntR8 <= {D}; IntR16 <= {D};", f"CO <= '-'; Result8 <= {D}; Result16 <= {D};"],
-    "P65C816": [f"NextState <= {D};"],
+# {file: {which "when others => null": what it leaves unassigned}}; the rest are
+# in clocked processes, where keeping the value is right.
+OTHERS = {
+    "AddrGen": {0: f"NewAAL <= {D};", 1: f"NewAAH <= {D};"},
+    "ALU": {0: f"IntR8 <= {D}; IntR16 <= {D};", 1: f"CO <= '-'; Result8 <= {D}; Result16 <= {D};"},
+    "P65C816": {0: f"NextState <= {D};", 7: f"ADDR_BUS <= {D};"},
 }
 path = sys.argv[1]
 text = open(path, encoding="latin-1").read()
-for new in OTHERS.get(re.sub(r".*/|\.vhd$", "", path), []):
-    text, n = re.subn(r"when\s+others\s*=>\s*null;", f"when others => {new}", text, count=1)
-    assert n, f"{path} has changed; check its latches"
+found = list(re.finditer(r"when\s+others\s*=>\s*null;", text))
+for i, new in sorted(OTHERS.get(re.sub(r".*/|\.vhd$", "", path), {}).items(), reverse=True):
+    assert re.search(new.split()[0] + r"\s*(\([^)]*\))?\s*<=", text[:found[i].start()][-400:]), f"{path} has changed"
+    text = text[:found[i].start()] + f"when others => {new}" + text[found[i].end():]
 text = text.replace('"M9K"', '"block"')
 sys.stdout.reconfigure(encoding="latin-1")
 sys.stdout.write(text)
