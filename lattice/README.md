@@ -52,6 +52,22 @@ python3 lattice/tools/read_bus.py
 Measured on a C128: `SLOT_PHI2` arrives inverted, so the CPU owns the bus while
 the pin is **low**.
 
+## SuperCPU core
+
+There is no image to load yet. The core is shared with the Cyclone build in
+`../quartus`, where its options default to what they were. It runs at 50 MHz here
+instead of 62.5, and with `g_register_access`: the 65816's address is registered
+before it is decoded, which costs one clock for everything except a correctly
+predicted fetch.
+
+    make scpu-trial     # places the core alone; does it meet 50 MHz?
+    make scpu-sim       # random programs with and without g_register_access
+
+The 65816 needs two clocks for its own paths, as in `quartus/ultimate-scpu128.sdc`.
+nextpnr cannot express that, so `tools/split_clock.py` gives those registers a
+second buffer on the same clock and `tools/check_timing.py` verifies every path
+and the skew between the buffers. Trust that check, not nextpnr's own summary.
+
 ## JTAG header
 
 JTAG is on the 14-pin header the WiFi module normally occupies: 1 GND, 3 TMS,

@@ -3,7 +3,7 @@
 IMAGE  := u2pl-tools
 DOCKER := docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR):/work $(IMAGE)
 
-.PHONY: image probe memtest memtest-sim listen listen-sim clean
+.PHONY: image probe memtest memtest-sim listen listen-sim scpu-trial scpu-sim clean
 
 probe: image
 	$(DOCKER) make -f probe/build.mk
@@ -19,6 +19,16 @@ listen: image
 
 listen-sim: image
 	$(DOCKER) make -f listen/build.mk sim
+
+# The core shares its sources with the Cyclone build in ../quartus.
+SCPU := docker run --rm -u $(shell id -u):$(shell id -g) --ulimit stack=-1 \
+        -v $(CURDIR):/work -v $(abspath $(CURDIR)/..):/repo:ro $(IMAGE) make -j7 -f scpu/build.mk
+
+scpu-trial: image
+	$(SCPU) trial
+
+scpu-sim: image
+	$(SCPU) sim
 
 image:
 	docker build -q -t $(IMAGE) .
