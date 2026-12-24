@@ -9,6 +9,8 @@ use work.dma_bus_pkg.all;
 
 entity scpu128_bridge is
 generic (
+    g_clock_hz      : natural := 62_500_000;
+    g_register_access : boolean := false;
     g_rom_base      : std_logic_vector(27 downto 0) := X"0F00000";
     g_mem_tag       : std_logic_vector(7 downto 0) := X"5C" );
 port (
@@ -117,6 +119,8 @@ begin
 
     i_core: entity work.scpu128_core
     generic map (
+        g_clock_hz => g_clock_hz,
+        g_register_access => g_register_access,
         g_rom_base => g_rom_base,
         g_mem_tag  => g_mem_tag )
     port map (
