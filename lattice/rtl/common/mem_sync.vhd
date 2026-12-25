@@ -66,11 +66,10 @@ begin
                 count <= (others => '0');
             elsif step = c_steps'high then
                 count <= (others => '0');
-                ready <= '1';
-                if lock_s(1) = '0' then
-                    ready <= '0';
-                    step  <= 0;
-                elsif update = '1' then
+                -- Only report a lost lock. Starting over stops the memory's clocks
+                -- and loses the reads under way, for what may be a single blip.
+                ready <= lock_s(1);
+                if update = '1' then
                     step  <= c_update;
                 end if;
             elsif count = 7 then
