@@ -209,20 +209,56 @@ architecture rtl of scpu_system is
     signal ddr_io_busy     : std_logic := '0';
     signal dma_pin_q, nmi_pin_q : std_logic := '1';
     signal status          : std_logic_vector(223 downto 0);
+    signal reset_hold, reset_seen : std_logic := '0';
+    signal reset_in        : std_logic;
+    signal hold_time       : unsigned(23 downto 0) := (others => '0');
     signal fw_pc           : std_logic_vector(15 downto 0);
     signal core_trace      : std_logic_vector(127 downto 0);
 begin
     process(clock)
     begin
         if rising_edge(clock) then
-            logic_reset  <= reset or not rstn_c;
+            logic_reset  <= reset or not rstn_c or reset_hold;
             debug_data_q <= debug_data;     -- see bridge_settle in fw_cpu
         end if;
     end process;
     -- Closes at once on reset, clock or no clock.
+
+    -- A reset of the C128 ends the takeover, but until the firmware has noticed,
+    -- its orders to stop the host and run the core still stand. Obeying them as
+    -- the line rises disturbs the Z80, which starts a C128. So stay in reset
+    -- until the firmware lets the host go, or for 300 ms if it never does. The
+    -- firmware looks only every 50 ms or so: show it the reset for at least 100.
+    process(clock)
+    begin
+        if rising_edge(clock) then
+            if rstn_c = '0' then
+                hold_time <= (others => '0');
+            elsif reset_hold = '1' then
+                hold_time <= hold_time + 1;
+            end if;
+            if rstn_c = '0' and host_stop_ctrl = '1' then
+                reset_hold <= '1';
+                reset_seen <= '1';
+            elsif rstn_c = '1' then
+                if hold_time = g_clock_hz / 10 then
+                    reset_seen <= '0';
+                end if;
+                if host_stop_ctrl = '0' or hold_time = g_clock_hz / 10 * 3 then
+                    reset_hold <= '0';
+                    reset_seen <= '0';
+                end if;
+            end if;
+            if reset = '1' then
+                reset_hold <= '0';
+                reset_seen <= '0';
+            end if;
+        end if;
+    end process;
     gate_open   <= fw_gate and armed and not reset;
     buffer_en   <= gate_open;
     phi2        <= not phi2_n;
+    reset_in    <= not rstn_c or reset_seen;
     led         <= fw_led;
     slow        <= speed_led_pipe(1);
 
@@ -549,7 +585,7 @@ begin
             core_running     => core_running,
             core_heartbeat   => core_hb,
             core_halted      => core_halted,
-            reset_in         => not rstn_c,
+            reset_in         => reset_in,
             host_nmi         => host_nmi_ctrl,
             dma_rel_off      => dma_rel_off,
             wr_tail          => wr_tail_ctrl,

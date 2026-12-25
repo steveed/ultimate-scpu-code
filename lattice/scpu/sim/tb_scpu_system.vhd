@@ -376,6 +376,14 @@ begin
                integer'image(reads) & ", least setup " & time'image(setup_min) & ", least hold " & time'image(hold_min);
         assert text(1 to 2) = "M8" and detections = 1 report "takeover" severity failure;
 
+        -- A reset lets go of the C128, and does not take it back at the end.
+        rstn <= '0';
+        wait for 20 us;
+        assert dman = '1' and (or addr_oe) = '0' and rwn_oe = '0' report "holds on in a reset" severity failure;
+        rstn <= '1';
+        wait until dman = '0' for 500 us;
+        assert dman = '1' and (or addr_oe) = '0' and rwn_oe = '0' report "grabs the bus after a reset" severity failure;
+
         -- Taking permission back lets go at once.
         put(X"A7", X"00000000");
         wait for 1 us;
