@@ -68,6 +68,8 @@ port (
     c64_slow_cpu_step : out std_logic := '0';
     c64_slow_rdy_block : out std_logic := '0';
     c64_slow_ba_block  : out std_logic := '0';
+    -- What SignalTap would show; for boards without it. May be left open.
+    trace_out       : out std_logic_vector(127 downto 0);
     core_running    : out std_logic;
     core_heartbeat  : out std_logic;
     core_halted     : out std_logic;
@@ -165,6 +167,7 @@ begin
         c64_slow_ba_block => c64_slow_ba_block,
         debug_addr => core_addr,
         debug_sp   => open,
+        trace_out     => trace_out,
         debug_opfetch => open,
         debug_din  => core_din,
         debug_dout => core_dout,

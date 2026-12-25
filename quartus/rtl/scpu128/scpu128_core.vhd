@@ -97,6 +97,8 @@ port (
     c64_slow_ba_block  : out std_logic := '0';
     debug_addr  : out std_logic_vector(23 downto 0);
     debug_sp    : out std_logic_vector(15 downto 0);
+    -- What SignalTap would show; for boards without it. May be left open.
+    trace_out       : out std_logic_vector(127 downto 0);
     debug_opfetch : out std_logic;
     debug_din   : out std_logic_vector(7 downto 0);
     debug_dout  : out std_logic_vector(7 downto 0);
@@ -2078,6 +2080,7 @@ begin
     stp_trace(126 downto 122) <= cia1_icr_mask;
     stp_trace(127) <= dd00_hit;
 
+    trace_out <= stp_trace_q;
     p_stp_trace : process(clock)
     begin
         if rising_edge(clock) then
