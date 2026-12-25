@@ -39,6 +39,15 @@ IGNORE = [
 # nextpnr knows nothing of the phase between two clocks: the firmware brings the
 # 50 MHz one to the 100 MHz one in steps of 0.2 ns, and stops two steps early.
 CROSSING_MARGIN = 0.6
+EARLIEST_CROSSING = 0.6
+MAY_CROSS_EARLY = [
+    ("unanswered_reg|i_read_watch", "unanswered_1x_reg|read_diag_1x_reg", "diagnosis, read when nothing moves"),
+    (r"_buffer/CLKO", "testclk", "measures the phase of the clock itself"),
+    ("in_toggle_reg|_tig_src_reg", "sync1_reg|_tig_dst_reg", "synchronisers, which expect any phase"),
+    (r"mem_req_i_reg|i_once", r"i_half_rate\.req_2x_i_reg", "taken only on the mid edge, 10 ns later"),
+    (r"i_half_rate\.(rdata_2x|dack_tag_2x)_reg", r"i_half_rate\.", "changes only on the mid edge"),
+    (r"i_half_rate\.toggle_reg", r"i_half_rate\.", "read by the firmware, which repeats until it is right"),
+]
 
 # Delays to the expansion port, inside the FPGA only: nextpnr has no figures for
 # the pads (about 1 ns in and 3.5 ns out). The Cyclone build allows less, 8.5 ns
