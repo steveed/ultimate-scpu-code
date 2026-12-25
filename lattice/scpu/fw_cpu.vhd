@@ -26,7 +26,8 @@ entity fw_cpu is
         fw_write         : out std_logic;
         fw_read          : out std_logic;
         fw_byteenable    : out std_logic_vector(3 downto 0);
-        status           : in  std_logic_vector(95 downto 0);
+        status           : in  std_logic_vector(223 downto 0);
+        pc               : out std_logic_vector(15 downto 0);   -- for diagnosis
         armed            : out std_logic;
         gate             : out std_logic;
         ddr_ready        : out std_logic;
@@ -59,11 +60,12 @@ architecture rtl of fw_cpu is
     signal rx_valid, rx_overrun, rx_taken, armed_i : std_logic := '0';
     signal rx_kind   : std_logic_vector(7 downto 0);
     signal rx_data   : std_logic_vector(31 downto 0);
-    signal live      : std_logic_vector(127 downto 0);
+    signal live      : std_logic_vector(255 downto 0);
 begin
     gate      <= gate_i;
     ddr_ready <= ddr_i;
     led       <= led_i;
+    pc        <= imem_req.adr_o(15 downto 0) when rising_edge(clock) and imem_req.ena_o = '1';
     armed     <= armed_i;
 
     i_core: entity work.core

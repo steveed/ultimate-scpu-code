@@ -1,7 +1,7 @@
 # Runs inside the container, from lattice/. The repository is mounted read-only
 # at /repo for the sources that the Lattice build shares with the Cyclone one.
 B    := build/scpu
-SEEDS := 1 2 3 4 5 6
+SEEDS := 1 2 3 4 5 6 7 8 9 10 11 12
 Q    := /repo/quartus/rtl
 GHDL := --std=08 -frelaxed
 export PYTHONDONTWRITEBYTECODE := 1
@@ -43,7 +43,8 @@ RISCV := $(call up,alu_pkg core_pkg level_synchronizer pulse_synchronizer synchr
            mem_bus_arbiter_pri_32 io_bus_bridge2 dsram gprf alu_logical alu_branch multiply csr) \
          $(call compat,decode_comb) $(call up,decode) $(call compat,fetch execute) $(call up,writeback core)
 DDR   := rtl/common/pll1.vhd rtl/common/mem_sync.vhd $(call up,half_cycle_delay) \
-         $(call compat,ddr2_ctrl_logic) rtl/common/mem_io.vhd $(call up,ddr2_ctrl memreq_halfrate2 startup)
+         $(call compat,ddr2_ctrl_logic) rtl/common/mem_io.vhd rtl/common/read_watch.vhd \
+         $(addprefix rtl/common/,ddr2_ctrl.vhd memreq_halfrate2.vhd) $(call up,startup)
 BUS   := $(call quartus,$(addprefix cart_bus/,slot_timing slot_master_v4 c64_write_handoff dma_refresh_gen \
            dma_refresh_interlock refresh_reservation_control) scpu128/jiffy_timing_guard scpu128/scpu128_fw_bridge)
 SYSTEM := $(BRIDGE) $(RISCV) $(BUS) $(B)/fw_image_pkg.vhd scpu/request_once.vhd scpu/jtag_port.vhd \
@@ -152,6 +153,23 @@ $(Y)/tb: $(SYSTEM) sim/jtagg_model.vhd sim/lut4_model.vhd scpu/sim/tb_scpu_syste
 system-sim: $(Y)/tb
 	$< --max-stack-alloc=0 --ieee-asserts=disable --stop-time=400ms
 
-.PHONY: firmware image place trial sim system-sim
+# --- Do all replies from the DDR2 arrive, whatever the clocks and DATAVALID do?
+REPLIES := 0/0 450/0 -450/0 1500/0 -1500/0 0/7 450/5
+L := $(B)/replies
+$(L)/%.vhd: sim/clock_to_out.py
+	mkdir -p $(L)
+	python3 $< $(filter %/$*.vhd,$^) > $@
+$(L)/pulse_synchronizer.vhd: rtl/upstream/pulse_synchronizer.vhd
+$(L)/memreq_halfrate2.vhd: rtl/common/memreq_halfrate2.vhd
+$(L)/read_watch.vhd: rtl/common/read_watch.vhd
+$(L)/tb: $(call quartus,bus/mem_bus_pkg) $(addprefix $(L)/,pulse_synchronizer.vhd memreq_halfrate2.vhd read_watch.vhd) \
+         sim/tb_replies.vhd
+	ghdl -a $(GHDL) --workdir=$(L) $^
+	ghdl -e $(GHDL) --workdir=$(L) -o $@ tb_replies
+replies-sim: $(L)/tb
+	for r in $(REPLIES); do for o in 0 1; do $< -gg_skew_ps=$${r%/*} -gg_drop=$${r#*/} -gg_odd=$$o \
+	    --ieee-asserts=disable --stop-time=200us | grep PASS || exit 1; done; done
+
+.PHONY: replies-sim firmware image place trial sim system-sim
 .SECONDARY:
 .DELETE_ON_ERROR:

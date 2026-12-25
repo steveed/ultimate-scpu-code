@@ -2,7 +2,7 @@
 --
 -- Reading: as rtl/common/jtag_mailbox.vhd. A 64-bit scan returns 5CDB2A, the
 -- address given in bits 39..32 of the scan before, and that word: 00-EF from
--- memory, F0-F3 live status.
+-- memory, F0-F7 live status.
 -- Writing: a scan that leaves A5 in bits 63..56 delivers bits 55..48 (kind) and
 -- 32..1 (data) to the firmware, one word at a time. Bit 0 cannot be used, as
 -- JTAGG hands over TDI one clock late.
@@ -20,7 +20,7 @@ entity jtag_port is
         we         : in  std_logic_vector(3 downto 0);
         address    : in  std_logic_vector(7 downto 0);
         wdata      : in  std_logic_vector(31 downto 0);
-        status     : in  std_logic_vector(127 downto 0);
+        status     : in  std_logic_vector(255 downto 0);
         rx_valid   : out std_logic;
         rx_overrun : out std_logic;
         rx_kind    : out std_logic_vector(7 downto 0);
@@ -89,9 +89,9 @@ begin
         if rising_edge(jtck) then
             addr_j   <= unsigned(shreg(39 downto 32));
             addr_q   <= addr_j;
-            status_q <= status(32*to_integer(addr_j(1 downto 0)) + 31 downto
-                               32*to_integer(addr_j(1 downto 0)));
-            if addr_q(7 downto 2) = "111100" then
+            status_q <= status(32*to_integer(addr_j(2 downto 0)) + 31 downto
+                               32*to_integer(addr_j(2 downto 0)));
+            if addr_q(7 downto 3) = "11110" then
                 data_q <= status_q;
             else
                 data_q <= ram_q;

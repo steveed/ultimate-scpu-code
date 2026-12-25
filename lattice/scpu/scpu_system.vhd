@@ -45,6 +45,9 @@ entity scpu_system is
         ddr_io_req     : out t_io_req;
         ddr_io_resp    : in  t_io_resp;
         ddr_idle       : in  std_logic;
+        ddr_unanswered : in  std_logic_vector(3 downto 0) := "0000";  -- for diagnosis
+        ddr_lock_losses : in std_logic_vector(7 downto 0) := X"00";
+        ddr_read_diag  : in  std_logic_vector(12 downto 0) := (others => '0');  -- see read_watch
 
         button         : in  std_logic_vector(2 downto 0);
         led            : out std_logic;
@@ -205,7 +208,9 @@ architecture rtl of scpu_system is
     signal core_once_req   : t_mem_req_32;
     signal ddr_io_busy     : std_logic := '0';
     signal dma_pin_q, nmi_pin_q : std_logic := '1';
-    signal status          : std_logic_vector(95 downto 0);
+    signal status          : std_logic_vector(223 downto 0);
+    signal fw_pc           : std_logic_vector(15 downto 0);
+    signal core_trace      : std_logic_vector(127 downto 0);
 begin
     process(clock)
     begin
@@ -227,14 +232,21 @@ begin
             fw_waitrequest => fw_waitrequest, fw_readdata => fw_readdata,
             fw_readdatavalid => fw_readdatavalid, fw_writedata => fw_writedata,
             fw_address => fw_address, fw_write => fw_write, fw_read => fw_read,
-            fw_byteenable => fw_byteenable, status => status, armed => armed,
+            fw_byteenable => fw_byteenable, status => status, pc => fw_pc, armed => armed,
             gate => fw_gate, ddr_ready => ddr_cal_done, led => fw_led );
 
     status(31 downto 0)  <= addr_c & data_c & phi2_c & ba_c & rwn_c & rstn_c & irqn_c & nmin_c &
                             host_stopped & gate_open;
-    status(63 downto 32) <= X"0000" & "000" & c64_mode & core_running & core_halted & enable_scpu &
-                            dma_busy & std_logic_vector(dbg_hostwr);
-    status(95 downto 64) <= (others => '0');
+    status(63 downto 32) <= ddr_lock_losses & core_slow_mode & turbo_ctrl & turbo_tog & jiffy_slow &
+                            btn_stable & ddr_read_diag(12 downto 10) & (ddr_read_diag(9) or ddr_read_diag(8)) &
+                            c64_mode & core_running & core_halted & enable_scpu &
+                            dma_busy & ddr_read_diag(7 downto 0);
+    -- To tell what is stuck when it is stuck: tools/scpu.py status decodes this.
+    status(95 downto 64) <= ddr_unanswered & fw_waitrequest & fw_mem_req.request & fw_dma_req.request &
+                            bridge_dma_req.request & core_mem_req.request & core_once_req.request &
+                            dma_owner & dma_read_pending & refresh_grant & refresh_period &
+                            soft_reset & fw_pc when rising_edge(clock);
+    status(223 downto 96) <= core_trace;
 
     -- The bridge holds a request until it is acknowledged, two clocks. The
     -- registers here act on every clock, some by counting pulses.
@@ -674,6 +686,7 @@ begin
             c64_slow_cpu_step => open,
             c64_slow_rdy_block => open,
             c64_slow_ba_block => open,
+            trace_out      => core_trace,
             core_running   => core_running,
             core_heartbeat => core_hb,
             core_halted    => core_halted,

@@ -63,6 +63,12 @@ architecture rtl of u2pl_scpu_top is
     signal mem_req, mem_req_2x   : t_mem_req_32;
     signal mem_resp, mem_resp_2x : t_mem_resp_32;
     signal inhibit_2x            : std_logic;
+    signal read_sent, read_done  : std_logic := '0';
+    signal unanswered            : unsigned(3 downto 0) := "0000";
+    signal lock_losses           : unsigned(7 downto 0) := X"00";
+    signal was_ready             : std_logic := '0';
+    signal read_diag, read_diag_1x : std_logic_vector(12 downto 0) := (others => '0');
+    signal unanswered_1x         : std_logic_vector(3 downto 0) := "0000";
     signal ddr_req   : t_io_req;
     signal ddr_resp  : t_io_resp;
 
@@ -118,6 +124,7 @@ begin
             buffer_en => buffer_en,
             mem_req => mem_req, mem_resp => mem_resp,
             ddr_io_req => ddr_req, ddr_io_resp => ddr_resp, ddr_idle => ddr_idle,
+            ddr_unanswered => unanswered_1x, ddr_read_diag => read_diag_1x, ddr_lock_losses => std_logic_vector(lock_losses),
             button => BUTTON, led => led, slow => slow );
 
     -- As primitives, for an enable that needs no inverter on its way.
@@ -140,6 +147,34 @@ begin
             inhibit_1x => '0', mem_req_1x => mem_req, mem_resp_1x => mem_resp,
             inhibit_2x => inhibit_2x, mem_req_2x => mem_req_2x, mem_resp_2x => mem_resp_2x );
 
+    -- Reads the DDR2 has not answered: 0 whenever nothing is under way, or one
+    -- answer went missing (1) or was one too many (F).
+    process(ctrl_clock)
+    begin
+        if rising_edge(ctrl_clock) then
+            read_sent <= mem_req_2x.request and mem_req_2x.read_writen and mem_resp_2x.rack;
+            read_done <= or mem_resp_2x.dack_tag;
+            if ctrl_reset = '1' then
+                unanswered <= "0000";
+            elsif read_sent = '1' and read_done = '0' then
+                unanswered <= unanswered + 1;
+            elsif read_sent = '0' and read_done = '1' then
+                unanswered <= unanswered - 1;
+            end if;
+        end if;
+    end process;
+    process(start_clock)
+    begin
+        if rising_edge(start_clock) then
+            was_ready <= mem_ready;
+            if was_ready = '1' and mem_ready = '0' and lock_losses /= 255 then
+                lock_losses <= lock_losses + 1;
+            end if;
+        end if;
+    end process;
+    read_diag_1x  <= read_diag when rising_edge(sys_clock);
+    unanswered_1x <= std_logic_vector(unanswered) when rising_edge(sys_clock);
+
     i_ddr2: entity work.ddr2_ctrl
         port map (
             start_clock => start_clock, start_reset => start_reset, start_ready => mem_ready,
@@ -148,7 +183,7 @@ begin
             sys_clock => sys_clock, ctrl_clock => ctrl_clock, ctrl_reset => ctrl_reset,
             io_clock => sys_clock, io_reset => sys_reset,
             io_req => ddr_req, io_resp => ddr_resp,
-            inhibit => inhibit_2x, is_idle => ddr_idle, reset_out => pll_restart,
+            inhibit => inhibit_2x, is_idle => ddr_idle, read_diag => read_diag, reset_out => pll_restart,
             req => mem_req_2x, resp => mem_resp_2x,
             phase_sel => phase_sel, phase_dir => phase_dir,
             phase_step => phase_step, phase_loadreg => phase_loadreg,

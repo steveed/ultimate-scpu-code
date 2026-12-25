@@ -35,7 +35,7 @@ enum {
 #define BURSTS 120
 
 /* Mailbox words and messages; tools/scpu.py knows these. */
-enum { M_MAGIC, M_STATE, M_ATTEMPTS, M_CHOICE, M_STEPS, M_TOGGLES, M_POINTER, M_WORDS, M_SUM, M_OVERRUN };
+enum { M_MAGIC, M_STATE, M_ATTEMPTS, M_CHOICE, M_STEPS, M_TOGGLES, M_POINTER, M_WORDS, M_SUM, M_OVERRUN, M_GOOD };
 enum { S_START = 1, S_CALIBRATING, S_NO_CALIBRATION, S_WAITING, S_RUNNING };
 enum { RX_ARMED = 4, RX_OVERRUN = 2, RX_VALID = 1 };
 enum { K_ADDRESS = 0x10, K_WORD = 0x11, K_CHECK = 0x12, K_RUN = 0x13 };
@@ -98,7 +98,7 @@ static void set_timing(uint32_t rd, uint32_t sel)
 
 static uint32_t calibrate(void)
 {
-    uint32_t choice = 0;
+    uint32_t choice = 0, good = 0;
 
     init_mode_regs();
     command(0, CMD_ACTIVE);
@@ -115,6 +115,7 @@ static uint32_t calibrate(void)
                     det++;
             }
             if (det == BURSTS && DDR_VALIDCNT == 2 * BURSTS) {
+                good |= 1u << (rd << 3 | sel);
                 if (++run > 1)
                     choice = 0x100 | rd << 3 | (sel - ((run - 1) >> 1));
             } else {
@@ -130,6 +131,7 @@ static uint32_t calibrate(void)
     command(MR_BL4, CMD_MODE);
     command(ALL_BANKS, CMD_PRECHARGE);
     MBOX[M_CHOICE] = choice;
+    MBOX[M_GOOD] = good;
     return choice;
 }
 

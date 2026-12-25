@@ -17,8 +17,12 @@ ROM_SHA256 = "30314d1ce44a8d262ef8adf0ecf2552d9b20b13763686381c57a697bd56039f3" 
 ADDRESS, WORD, CHECK, RUN, ARM = 0x10, 0x11, 0x12, 0x13, 0xA7
 STATES = {1: "starting", 2: "calibrating the DDR2", 3: "DDR2 CALIBRATION FAILED",
           4: "waiting for the ROM and permission", 5: "running"}
-M_STATE, M_ATTEMPTS, M_CHOICE, M_STEPS, M_TOGGLES, M_POINTER, M_WORDS, M_SUM, M_OVERRUN = range(1, 10)
+M_STATE, M_ATTEMPTS, M_CHOICE, M_STEPS, M_TOGGLES, M_POINTER, M_WORDS, M_SUM, M_OVERRUN, M_GOOD = range(1, 11)
 RING, RING_SIZE = 0x80, 448
+CORE_STATES = """idle private_wait private_read fetch_lookup req write_complete wait mirror_enqueue_wait
+    read_complete dma_req dma_wait vdc_burst vdc_copy_rd vdc_copy_wait vdc_copy_complete vdc_read
+    vdc_read_wait vdc_read_complete ready""".split()
+OWNERS = ["nobody", "firmware", "core", "?"]
 
 
 def message(kind, data):
@@ -45,22 +49,44 @@ def send(j, messages):
 
 
 def state(j):
-    w = fetch(j, range(10))
+    w = fetch(j, range(11))
     if w[0] != MAGIC:
         sys.exit(f"the firmware has not started (magic {w[0]:#010x})")
     return w
 
 
+def show_trace(live):
+    """What the core and the firmware are doing or waiting for."""
+    f, t = live[0xF3], sum(live[0xF4 + i] << 32 * i for i in range(4))
+    b = lambda lo, n=1: t >> lo & (1 << n) - 1
+    s = b(112, 5)
+    print(f"65816: PC {b(48, 16):04X}, opcode {b(64, 8):02X}, access {b(8, 24):06X} {'read' if b(6) else 'write'}, "
+          f"state {CORE_STATES[s] if s < len(CORE_STATES) else s}, mirror write {b(110)}, IRQ line {b(0)}")
+    print(f"core's bus request: {'pending' if b(104) else 'none'}, {b(72, 16):04X} {'read' if b(105) else 'write'}, "
+          f"I/O {b(106)}; bus owner {OWNERS[f >> 20 & 3]}, read pending {f >> 19 & 1}, refresh {f >> 17 & 3:02b}")
+    print(f"memory requests: core {f >> 23 & 1}, passed on {f >> 22 & 1}, firmware {f >> 26 & 1}; "
+          f"reads without an answer {f >> 28}")
+    print(f"firmware: PC {f & 0xFFFF:04X}, waiting for the bridge {f >> 27 & 1}, bus request {f >> 25 & 1}")
+
+
 def status(j):
-    w, live = state(j), fetch(j, range(0xF0, 0xF4))
+    w, live = state(j), fetch(j, range(0xF0, 0xF8))
     c, bus, core = w[M_CHOICE], live[0xF1], live[0xF2]
     print(f"state: {STATES.get(w[M_STATE], w[M_STATE])}")
     print(f"DDR2: attempts {w[M_ATTEMPTS]}, phase {w[M_STEPS]} steps, half-rate {w[M_TOGGLES]} tries, "
           + (f"read delay {c >> 3 & 3}, clock select {c & 7}" if c else "not calibrated"))
+    print("DDR2 settings that work, clock select 0-7:", ", ".join(
+        f"delay {rd} " + "".join("x" if w[M_GOOD] >> rd * 8 + s & 1 else "." for s in range(8)) for rd in (2, 1, 0)))
     print(f"armed {live[0xF0] >> 18 & 1}, gate {live[0xF0] >> 16 & 1}, C128 stopped {bus >> 1 & 1}")
     print(f"bus: address {bus >> 16:04X}, data {bus >> 8 & 0xFF:02X}, PHI2 {bus >> 7 & 1}, BA {bus >> 6 & 1}, "
           f"R/W {bus >> 5 & 1}, RESET {bus >> 4 & 1}, IRQ {bus >> 3 & 1}, NMI {bus >> 2 & 1}")
     print(f"core: C64 mode {core >> 12 & 1}, running {core >> 11 & 1}, halted {core >> 10 & 1}, enabled {core >> 9 & 1}")
+    print(f"speed: {'1 MHz' if core >> 23 & 1 else 'full'} (turbo {core >> 22 & 1}, toggled by button {core >> 21 & 1}, "
+          f"slowed for JiffyDOS {core >> 20 & 1}, buttons {core >> 17 & 7:03b}); DDR2 lock lost {core >> 24} times")
+    print(f"DATAVALID (compared only): {'latency learnt' if core >> 16 & 1 else 'latency NOT learnt'}, missing {core & 0xFF}"
+          f"{', seen early' if core >> 15 & 1 else ''}{', seen late' if core >> 14 & 1 else ''}, "
+          f"{'some' if core >> 13 & 1 else 'none'} that were not due")
+    show_trace(live)
 
 
 def load(j, path):

@@ -54,7 +54,8 @@ the pin is **low**.
 
 ## SuperCPU
 
-Not yet run on a board. The core, bus logic and firmware are shared with the Cyclone
+Runs a C128DCR in 40-column C128 mode, loaded over JTAG. C64 mode, 80 columns and disk
+access are untested. The core, bus logic and firmware are shared with the Cyclone
 build in `../quartus` and `../firmware`, where their options default to what they
 were. What differs here:
 
@@ -67,10 +68,14 @@ were. What differs here:
 
 Build and test:
 
-    make scpu               # build/scpu/scpu.bit, from the best of six seeds
+    make scpu               # build/scpu/scpu.bit, from the best of twelve seeds
     make scpu-system-sim    # the design with its firmware next to a model C128
     make scpu-sim           # random programs with and without g_register_access
     make scpu-trial         # places the core alone
+
+`make -f scpu/build.mk replies-sim`, in the container, tests that no DDR2 read goes
+unanswered when the clocks are out of phase. `tools/scpu.py status` shows what the core,
+the firmware and the DDR2 are waiting for.
 
 Loading the image drives nothing on the expansion port. That takes both the firmware
 and an arm command, which only `run` sends. Supply your own SuperCPU DOS 2.04 ROM:
