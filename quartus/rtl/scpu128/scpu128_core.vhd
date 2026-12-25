@@ -373,7 +373,9 @@ architecture rtl of scpu128_core is
     -- enable must stay well under that or the address is presented too late to
     -- dispatch in the same period. Four clocks is 64 ns: clear of the read
     -- completion pipeline and still 19 clocks ahead of prepare_dma.
-    constant c_slow_ce_delay : natural := (g_clock_hz / 100_000 * 4 + 312) / 625;
+    -- These are clocks and not time, whatever g_clock_hz is: at 50 MHz three,
+    -- about as long, cost every read an extra host cycle.
+    constant c_slow_ce_delay : natural := 4;
     signal phi2_fall_pipe : std_logic_vector(c_slow_ce_delay - 2 downto 0)
                           := (others => '0');
     type t_c128_mmu_regs is array (0 to 11) of std_logic_vector(7 downto 0);

@@ -170,6 +170,24 @@ replies-sim: $(L)/tb
 	for r in $(REPLIES); do for o in 0 1; do $< -gg_skew_ps=$${r%/*} -gg_drop=$${r#*/} -gg_odd=$$o \
 	    --ieee-asserts=disable --stop-time=200us | grep PASS || exit 1; done; done
 
-.PHONY: replies-sim firmware image place trial sim system-sim
+# --- Is 1 MHz exactly 1 MHz? Metal Dust's raster search on the whole design.
+Z := $(B)/raster
+$(Z)/fw.elf: scpu/fw/start.S scpu/sim/raster_fw.c scpu/fw/link.ld
+	mkdir -p $(Z)
+	$(R)gcc $(CFLAGS) -T scpu/fw/link.ld -o $@ $(filter-out %.ld,$^) -lgcc
+$(Z)/fw_image_pkg.vhd: $(Z)/fw.elf scpu/fw/image.py
+	$(R)objcopy -O binary $< $(Z)/fw.bin
+	python3 scpu/fw/image.py $(Z)/fw.bin > $@
+$(Z)/tb: $(BRIDGE) $(RISCV) $(BUS) $(Z)/fw_image_pkg.vhd $(filter scpu/%,$(SYSTEM)) sim/jtagg_model.vhd \
+         sim/lut4_model.vhd scpu/sim/tb_raster_sync.vhd
+	ghdl -a $(GHDL) -O2 --workdir=$(Z) $^
+	ghdl -e $(GHDL) -O2 --workdir=$(Z) -o $@ tb_raster_sync
+PHASES := 0 10
+raster-sim: $(PHASES:%=$(Z)/run-%)
+$(Z)/run-%: $(Z)/tb
+	$< -gg_phase_ns=$* --max-stack-alloc=0 --ieee-asserts=disable > $(Z)/$*.log 2>&1; tail -4 $(Z)/$*.log
+	grep -q PASS $(Z)/$*.log
+
+.PHONY: raster-sim replies-sim firmware image place trial sim system-sim
 .SECONDARY:
 .DELETE_ON_ERROR:
