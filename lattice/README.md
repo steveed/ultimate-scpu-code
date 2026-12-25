@@ -1,9 +1,9 @@
 # Ultimate II+L port (work in progress)
 
-Bring-up work for the Lattice ECP5 (`LFE5U-25F`) Ultimate II+L. Nothing here
-runs the SuperCPU yet, and nothing here may be written to flash: the U2+L has no
-known untouched recovery bank. Load images into SRAM only; a power cycle
-restores the stock firmware.
+The SuperCPU for the Lattice ECP5 (`LFE5U-25F`) Ultimate II+L, and the images that
+led up to it. Built with open-source tools in a container. It runs from SRAM, loaded
+over JTAG; a power cycle restores the stock firmware. Do not write any of this to
+flash: the U2+L has no known untouched recovery bank.
 
 ## Passive probe
 
@@ -54,14 +54,15 @@ the pin is **low**.
 
 ## SuperCPU
 
-Runs a C128DCR in C128 mode, 40 and 80 columns, and in C64 mode, loaded over JTAG. It
-loads from disk with JiffyDOS and plays Metal Dust, whose Continue/Quit menu shows damaged
-letters. Saving to disk and typing `GO64` are untested. The core, bus logic and firmware are shared with the Cyclone
+Runs an NTSC C128DCR with an MMU adapter, the only machine tried so far: C128 mode in 40
+and 80 columns, C64 mode by `GO64` or the Commodore key, resets, loading from disk with
+JiffyDOS, and Metal Dust. BASIC ran for almost ten hours without a fault. Saving to disk
+and PAL are untested. The core, bus logic and firmware are shared with the Cyclone
 build in `../quartus` and `../firmware`, where their options default to what they
 were. What differs here:
 
 - 50/100/200 MHz instead of 62.5/125/250, so bus delays are set to the nearest equal
-  time. The points at which reads are sampled will need tuning on the board.
+  time. The points at which reads are sampled are calculated, not tuned on boards.
 - `g_register_access`: the 65816's address is registered before it is decoded, which
   costs one clock for everything except a correctly predicted fetch.
 - A RISC-V replaces the Nios. `scpu/fw/platform.c` calibrates the DDR2 and takes the
