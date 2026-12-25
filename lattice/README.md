@@ -54,8 +54,9 @@ the pin is **low**.
 
 ## SuperCPU
 
-Runs a C128DCR in 40-column C128 mode, loaded over JTAG. C64 mode, 80 columns and disk
-access are untested. The core, bus logic and firmware are shared with the Cyclone
+Runs a C128DCR in C128 mode, 40 and 80 columns, and in C64 mode, loaded over JTAG. It
+loads from disk with JiffyDOS and plays Metal Dust, whose Continue/Quit menu shows damaged
+letters. Saving to disk and typing `GO64` are untested. The core, bus logic and firmware are shared with the Cyclone
 build in `../quartus` and `../firmware`, where their options default to what they
 were. What differs here:
 
@@ -72,6 +73,7 @@ Build and test:
     make scpu-system-sim    # the design with its firmware next to a model C128
     make scpu-sim           # random programs with and without g_register_access
     make scpu-trial         # places the core alone
+    make scpu-raster-sim    # is 1 MHz exactly 1 MHz? Metal Dust's raster search
 
 `make -f scpu/build.mk replies-sim`, in the container, tests that no DDR2 read goes
 unanswered when the clocks are out of phase. `tools/scpu.py status` shows what the core,
