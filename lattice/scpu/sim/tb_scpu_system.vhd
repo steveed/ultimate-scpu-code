@@ -23,6 +23,7 @@ architecture tb of tb_scpu_system is
     signal permitted : boolean := false;            -- the bench has armed it
     signal phi2      : std_logic := '0';
     signal rstn      : std_logic := '1';
+    signal host_reset, rstn_line : std_logic;
 
     signal phi2_n, rwn_t, game_t : std_logic;
     signal addr_t : std_logic_vector(15 downto 0);
@@ -69,14 +70,16 @@ begin
     rwn_oe   <= not rwn_t;
     game_low <= not game_t;
 
+    rstn_line <= rstn and not host_reset;
     dut: entity work.scpu_system
+        generic map ( g_reset_clocks => 5000 )
         port map (
             clock => clock, clock_2x => clock_2x, clock_4x => clock_4x, reset => reset,
-            phi2_n => phi2_n, ba => '1', rstn => rstn, rwn_i => rwn, irqn => '1', nmin => nmin,
+            phi2_n => phi2_n, ba => '1', rstn => rstn_line, rwn_i => rwn, irqn => '1', nmin => nmin,
             addr_i => addr, data_i => data, addr_o => addr_o, addr_t => addr_t,
             data_o => data_o, data_t => data_t, rwn_o => rwn_o, rwn_t => rwn_t,
             dman_o => dman_o, dman_oe => dman_oe, nmin_o => nmin_o, nmin_oe => nmin_oe,
-            game_t => game_t, exrom_low => exrom_low, buffer_en => buffer_en,
+            game_t => game_t, exrom_low => exrom_low, buffer_en => buffer_en, host_reset => host_reset,
             mem_req => mem_req, mem_resp => mem_resp, ddr_io_req => ddr_req,
             ddr_io_resp => ddr_resp, ddr_idle => '1', button => "111", led => open, slow => open );
 
@@ -260,6 +263,7 @@ begin
         type t_words is array (0 to 255) of unsigned(31 downto 0);
         variable w    : t_words := (others => (others => '0'));
         variable got, send : std_logic_vector(63 downto 0);
+        variable t0 : time;
         variable sum  : unsigned(31 downto 0) := (others => '0');
         variable word : unsigned(31 downto 0);
         variable text : string(1 to 24) := (others => ' ');
@@ -340,6 +344,23 @@ begin
         -- An address on the C128's side must go nowhere: p_rules watches.
         put(X"10", X"00020000");
         put(X"11", X"12345678");
+        -- Only the right key resets the C128, unarmed too, for as long as set.
+        put(X"A8", X"C128D21F");
+        put(X"A8", X"00000000");
+        wait for 10 us;
+        assert host_reset = '0' and host_reset'last_event > 1 ms report "reset without the key" severity failure;
+        t0 := now;
+        put(X"A8", c_key);
+        wait for 1 us;
+        assert host_reset = '1' and buffer_en = '0' report "no reset" severity failure;
+        fetch(16#F1#);
+        fetch(16#F0#);
+        wait until host_reset = '0' for 200 us;
+        assert host_reset = '0' and now - t0 > 100 us and now - t0 < 150 us
+            report "reset lasted " & time'image(now - t0) severity failure;
+        fetch(9);
+        assert w(9) = 0 report "the firmware got the reset command" severity failure;
+
         -- Running needs the arm command first, with the right key.
         put(X"13", X"00000000");
         put(X"A7", X"C128D21F");
@@ -383,6 +404,18 @@ begin
         rstn <= '1';
         wait until dman = '0' for 500 us;
         assert dman = '1' and (or addr_oe) = '0' and rwn_oe = '0' report "grabs the bus after a reset" severity failure;
+
+        -- The same from the reset command.
+        wait for 200 us;
+        put(X"A8", c_key);
+        wait for 20 us;
+        assert host_reset = '1' and dman = '1' and (or addr_oe) = '0' and rwn_oe = '0'
+            report "holds on in a commanded reset" severity failure;
+        wait until host_reset = '0' for 200 us;
+        assert host_reset = '0' report "commanded reset does not end" severity failure;
+        wait until dman = '0' for 500 us;
+        assert dman = '1' and (or addr_oe) = '0' and rwn_oe = '0'
+            report "grabs the bus after a commanded reset" severity failure;
 
         -- Taking permission back lets go at once.
         put(X"A7", X"00000000");

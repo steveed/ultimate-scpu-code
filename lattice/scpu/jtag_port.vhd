@@ -9,11 +9,16 @@
 --
 -- armed is needed before the design may touch the expansion port. Only a write
 -- of the key below sets it, and any other write of that kind clears it.
+--
+-- host_reset asks for a reset of the C128. The same key with its own kind starts
+-- it and a counter ends it, so a lost connection cannot leave the C128 in reset.
+-- The firmware is not involved: this works whatever state that is in.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 entity jtag_port is
+    generic ( g_reset_clocks : positive );
     port (
         clock      : in  std_logic;
         reset      : in  std_logic;
@@ -26,7 +31,8 @@ entity jtag_port is
         rx_kind    : out std_logic_vector(7 downto 0);
         rx_data    : out std_logic_vector(31 downto 0);
         rx_taken   : in  std_logic;
-        armed      : out std_logic );
+        armed      : out std_logic;
+        host_reset : out std_logic );
 end entity;
 
 architecture rtl of jtag_port is
@@ -37,6 +43,7 @@ architecture rtl of jtag_port is
     end component;
 
     constant c_arm_kind : std_logic_vector(7 downto 0)  := X"A7";
+    constant c_reset_kind : std_logic_vector(7 downto 0) := X"A8";
     constant c_arm_key  : std_logic_vector(31 downto 0) := X"C128D21E";
     type t_lane is array (0 to 255) of std_logic_vector(7 downto 0);
 
@@ -54,6 +61,8 @@ architecture rtl of jtag_port is
     signal toggle_j : std_logic := '0';
     signal toggle_s : std_logic_vector(2 downto 0) := "000";
     signal valid_i  : std_logic := '0';
+    signal reset_i    : std_logic := '0';
+    signal reset_left : natural range 0 to g_reset_clocks := 0;
 begin
     i_jtag: JTAGG
         port map (
@@ -110,13 +119,19 @@ begin
         end if;
     end process;
 
-    rx_valid <= valid_i;
+    rx_valid   <= valid_i;
+    host_reset <= reset_i;
     process(clock)
     begin
         if rising_edge(clock) then
             toggle_s <= toggle_s(1 downto 0) & toggle_j;
             if rx_taken = '1' then
                 valid_i <= '0';
+            end if;
+            if reset_left = 0 then
+                reset_i <= '0';
+            else
+                reset_left <= reset_left - 1;
             end if;
             if toggle_s(2) /= toggle_s(1) then      -- word_j has been stable since
                 rx_kind <= word_j(39 downto 32);
@@ -125,6 +140,11 @@ begin
                     armed <= '0';
                     if word_j(31 downto 0) = c_arm_key then
                         armed <= '1';
+                    end if;
+                elsif word_j(39 downto 32) = c_reset_kind then
+                    if word_j(31 downto 0) = c_arm_key and reset_i = '0' then
+                        reset_i    <= '1';
+                        reset_left <= g_reset_clocks;
                     end if;
                 else
                     valid_i <= '1';
@@ -137,6 +157,8 @@ begin
                 valid_i    <= '0';
                 rx_overrun <= '0';
                 armed      <= '0';
+                reset_i    <= '0';
+                reset_left <= 0;
             end if;
         end if;
     end process;

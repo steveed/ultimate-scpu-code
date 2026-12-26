@@ -16,6 +16,7 @@ use work.core_pkg.all;
 use work.fw_image_pkg.all;
 
 entity fw_cpu is
+    generic ( g_reset_clocks : positive );
     port (
         clock, reset     : in  std_logic;
         fw_waitrequest   : in  std_logic;
@@ -29,6 +30,7 @@ entity fw_cpu is
         status           : in  std_logic_vector(223 downto 0);
         pc               : out std_logic_vector(15 downto 0);   -- for diagnosis
         armed            : out std_logic;
+        host_reset       : out std_logic;
         gate             : out std_logic;
         ddr_ready        : out std_logic;
         led              : out std_logic );
@@ -224,8 +226,9 @@ begin
 
     live <= status & X"000" & '0' & armed_i & ddr_i & gate_i & std_logic_vector(ring);
     i_port: entity work.jtag_port
+        generic map ( g_reset_clocks => g_reset_clocks )
         port map (
             clock => clock, reset => reset, we => box_we, address => box_addr, wdata => box_data,
             status => live, rx_valid => rx_valid, rx_overrun => rx_overrun, rx_kind => rx_kind,
-            rx_data => rx_data, rx_taken => rx_taken, armed => armed_i );
+            rx_data => rx_data, rx_taken => rx_taken, armed => armed_i, host_reset => host_reset );
 end architecture;

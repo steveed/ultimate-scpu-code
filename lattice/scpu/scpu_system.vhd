@@ -21,7 +21,9 @@ use work.mem_bus_pkg.all;
 use work.slot_bus_pkg.all;
 
 entity scpu_system is
-    generic ( g_clock_hz : natural := 50_000_000 );
+    generic (
+        g_clock_hz     : natural := 50_000_000;
+        g_reset_clocks : positive := 5_000_000 );   -- how long host_reset lasts
     port (
         clock, clock_2x, clock_4x : in std_logic;   -- 50, 100, 200 MHz, in phase
         reset          : in  std_logic;
@@ -39,6 +41,7 @@ entity scpu_system is
         game_t         : out std_logic;             -- low: pull the line low
         exrom_low      : out std_logic;
         buffer_en      : out std_logic;
+        host_reset     : out std_logic;             -- high: reset the C128
 
         mem_req        : out t_mem_req_32;
         mem_resp       : in  t_mem_resp_32;
@@ -263,12 +266,14 @@ begin
     slow        <= speed_led_pipe(1);
 
     i_cpu: entity work.fw_cpu
+        generic map ( g_reset_clocks => g_reset_clocks )
         port map (
             clock => clock, reset => reset,
             fw_waitrequest => fw_waitrequest, fw_readdata => fw_readdata,
             fw_readdatavalid => fw_readdatavalid, fw_writedata => fw_writedata,
             fw_address => fw_address, fw_write => fw_write, fw_read => fw_read,
             fw_byteenable => fw_byteenable, status => status, pc => fw_pc, armed => armed,
+            host_reset => host_reset,
             gate => fw_gate, ddr_ready => ddr_cal_done, led => fw_led );
 
     status(31 downto 0)  <= addr_c & data_c & phi2_c & ba_c & rwn_c & rstn_c & irqn_c & nmin_c &

@@ -6,15 +6,17 @@
   scpu.py run           let it take over the C128, then follow its trace
   scpu.py trace         follow the trace
   scpu.py release       let go of the C128 at once
+  scpu.py reset         reset the C128; the SuperCPU then takes over again if it was running
 
-Loading the image alone drives nothing: only "run" sends the arm command."""
+Loading the image alone drives nothing: only "run" sends the arm command, and only
+"reset" touches the reset line."""
 import hashlib, struct, sys, time
 from read_probe import Blaster, IDCODE, ER1, BASE, TCK, TMS, TDI
 from read_memtest import fetch
 
 MAGIC, KEY, ROM_AT, ROM_SIZE = 0x5C128C01, 0xC128D21E, 0x00F00000, 131072
 ROM_SHA256 = "30314d1ce44a8d262ef8adf0ecf2552d9b20b13763686381c57a697bd56039f3"   # DOS 2.04, unmodified
-ADDRESS, WORD, CHECK, RUN, ARM = 0x10, 0x11, 0x12, 0x13, 0xA7
+ADDRESS, WORD, CHECK, RUN, ARM, RESET = 0x10, 0x11, 0x12, 0x13, 0xA7, 0xA8
 STATES = {1: "starting", 2: "calibrating the DDR2", 3: "DDR2 CALIBRATION FAILED",
           4: "waiting for the ROM and permission", 5: "running"}
 M_STATE, M_ATTEMPTS, M_CHOICE, M_STEPS, M_TOGGLES, M_POINTER, M_WORDS, M_SUM, M_OVERRUN, M_GOOD = range(1, 11)
@@ -147,7 +149,7 @@ def run(j):
 
 def main():
     commands = {"status": (status, 0), "load": (load, 1), "run": (run, 0), "trace": (trace, 0),
-                "release": (lambda j: send(j, [(ARM, 0)]), 0)}
+                "release": (lambda j: send(j, [(ARM, 0)]), 0), "reset": (lambda j: send(j, [(RESET, KEY)]), 0)}
     if len(sys.argv) < 2 or sys.argv[1] not in commands or len(sys.argv) - 2 != commands[sys.argv[1]][1]:
         sys.exit(__doc__)
     j = Blaster()

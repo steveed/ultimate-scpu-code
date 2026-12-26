@@ -2,6 +2,7 @@
 --
 -- Loading this drives nothing on the expansion port. The slot buffers and every
 -- output stay off until tools/scpu.py arms it and the firmware opens the gate.
+-- The one exception is the reset line, on a command of its own.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -14,9 +15,9 @@ entity u2pl_scpu_top is
         CLOCK_50       : in  std_logic;
 
         -- The 74LV14 inverts PHI2: this pin is low while the CPU has the bus.
-        SLOT_PHI2, SLOT_DOTCLK, SLOT_RSTn, SLOT_BA, SLOT_IRQn, SLOT_ROMHn, SLOT_ROMLn,
+        SLOT_PHI2, SLOT_DOTCLK, SLOT_BA, SLOT_IRQn, SLOT_ROMHn, SLOT_ROMLn,
         SLOT_IO1n, SLOT_IO2n, SLOT_VCC, CAS_MOTOR, CAS_SENSE, CAS_READ, CAS_WRITE : in std_logic;
-        SLOT_DMAn, SLOT_NMIn, SLOT_EXROMn, SLOT_GAMEn, SLOT_RWn : inout std_logic;
+        SLOT_RSTn, SLOT_DMAn, SLOT_NMIn, SLOT_EXROMn, SLOT_GAMEn, SLOT_RWn : inout std_logic;
         SLOT_ADDR      : inout std_logic_vector(15 downto 0);
         SLOT_DATA      : inout std_logic_vector(7 downto 0);
         BUTTON         : in  std_logic_vector(2 downto 0);
@@ -75,14 +76,16 @@ architecture rtl of u2pl_scpu_top is
     component BB
         port ( I, T : in std_logic; O : out std_logic; B : inout std_logic );
     end component;
-    signal buffer_en, system_reset, led, slow : std_logic;
+    signal buffer_en, host_reset, system_reset, led, slow : std_logic;
     signal addr_i, addr_o, addr_t : std_logic_vector(15 downto 0);
     signal data_i, data_o, data_t : std_logic_vector(7 downto 0);
     signal rwn_i, rwn_o, rwn_t, dman_o, dman_oe, nmin_o, nmin_oe : std_logic;
     signal game_t, exrom_low, ddr_idle : std_logic;
 begin
     SLOT_BUFFER_EN <= buffer_en;
-    SLOT_DRV_RST   <= '0';
+    -- Both, as in the stock design: boards differ in which one does it.
+    SLOT_DRV_RST   <= host_reset;
+    SLOT_RSTn      <= '0' when host_reset = '1' else 'Z';
     IEC_ATN_O      <= '0';
     IEC_DATA_O     <= '0';
     IEC_CLOCK_O    <= '0';
@@ -121,7 +124,7 @@ begin
             addr_o => addr_o, addr_t => addr_t, data_o => data_o, data_t => data_t,
             rwn_o => rwn_o, rwn_t => rwn_t, dman_o => dman_o, dman_oe => dman_oe,
             nmin_o => nmin_o, nmin_oe => nmin_oe, game_t => game_t, exrom_low => exrom_low,
-            buffer_en => buffer_en,
+            buffer_en => buffer_en, host_reset => host_reset,
             mem_req => mem_req, mem_resp => mem_resp,
             ddr_io_req => ddr_req, ddr_io_resp => ddr_resp, ddr_idle => ddr_idle,
             ddr_unanswered => unanswered_1x, ddr_read_diag => read_diag_1x, ddr_lock_losses => std_logic_vector(lock_losses),

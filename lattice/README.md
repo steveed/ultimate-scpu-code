@@ -81,13 +81,18 @@ unanswered when the clocks are out of phase. `tools/scpu.py status` shows what t
 the firmware and the DDR2 are waiting for.
 
 Loading the image drives nothing on the expansion port. That takes both the firmware
-and an arm command, which only `run` sends. Supply your own SuperCPU DOS 2.04 ROM:
+and an arm command, which only `run` sends; only the reset line has a command of its own. Supply your own SuperCPU DOS 2.04 ROM:
 
     openFPGALoader -c usb-blaster -m build/scpu/scpu.bit
     python3 tools/scpu.py status
     python3 tools/scpu.py load supercpu.dos.2.04.bin
     python3 tools/scpu.py run        # takes over the C128
     python3 tools/scpu.py release    # lets go of it
+    python3 tools/scpu.py reset      # resets the C128
+
+`reset` pulls the expansion port's reset line for 0.1 s, armed or not. The FPGA times it, so
+a lost connection cannot leave the C128 in reset. If the SuperCPU was running, it takes over
+again.
 
 Timing: trust `tools/check_timing.py` (`build/scpu/timing.txt`), not nextpnr's own
 summary. nextpnr cannot express the 65816's two-clock paths, for which
