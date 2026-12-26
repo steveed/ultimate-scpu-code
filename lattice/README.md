@@ -98,5 +98,36 @@ which matters in C64 mode.
 
 ## JTAG header
 
-JTAG is on the 14-pin header the WiFi module normally occupies: 1 GND, 3 TMS,
-5 TDI, 7 TCK, 9 TDO, 13 +3.3 V. The even-numbered signals are 1.8 V.
+JTAG is on the 14-pin header the Wi-Fi module normally occupies, so the module has
+to come off.
+
+![USB-Blaster to Ultimate II+L wiring](../docs/u2pl-usb-blaster-wiring.svg)
+
+| Signal | USB-Blaster | U2+L header |
+|---|---|---|
+| TCK | 1 | 7 |
+| GND | 2 | 1 |
+| TDO | 3 | 9 |
+| 3.3 V (target voltage) | 4 | 13 |
+| TMS | 5 | 3 |
+| TDI | 9 | 5 |
+
+Leave the rest of the header empty: pin 2 is a 1.8 V supply, and the other even pins
+except 14 (GND) are 1.8 V signals.
+
+1. With the computer off and the Blaster unplugged, take off the Wi-Fi module. Pins 1
+   and 14 of the header should be connected to each other (both GND), and pin 13 to
+   neither.
+2. Plug in the Blaster alone and measure its pin 4 against pin 2. It must read 0 V.
+   If it shows a voltage, leave pin 4 unconnected.
+3. Unplug the Blaster and connect the six wires. Keep them short, about 15 cm.
+4. Switch the computer on, then plug in the Blaster.
+5. `openFPGALoader -c usb-blaster --detect` should find the ECP5, IDCODE `0x41111043`.
+   It only reads.
+
+If it reads only zeros, suspect a mirrored connector first: on the cable used here, the
+arrow and red stripe were at the wrong end. Pins 2 and 10 are both GND, so checking
+the ground does not show it.
+
+Tried with a Waveshare USB Blaster. Its outputs measured 3.3 V; check yours, since
+some clones may drive 5 V.
