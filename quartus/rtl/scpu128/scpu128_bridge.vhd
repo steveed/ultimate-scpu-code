@@ -9,6 +9,8 @@ use work.dma_bus_pkg.all;
 
 entity scpu128_bridge is
 generic (
+    g_clock_hz      : natural := 62_500_000;
+    g_register_access : boolean := false;
     g_rom_base      : std_logic_vector(27 downto 0) := X"0F00000";
     g_mem_tag       : std_logic_vector(7 downto 0) := X"5C" );
 port (
@@ -66,6 +68,8 @@ port (
     c64_slow_cpu_step : out std_logic := '0';
     c64_slow_rdy_block : out std_logic := '0';
     c64_slow_ba_block  : out std_logic := '0';
+    -- What SignalTap would show; for boards without it. May be left open.
+    trace_out       : out std_logic_vector(127 downto 0);
     core_running    : out std_logic;
     core_heartbeat  : out std_logic;
     core_halted     : out std_logic;
@@ -117,6 +121,8 @@ begin
 
     i_core: entity work.scpu128_core
     generic map (
+        g_clock_hz => g_clock_hz,
+        g_register_access => g_register_access,
         g_rom_base => g_rom_base,
         g_mem_tag  => g_mem_tag )
     port map (
@@ -161,6 +167,7 @@ begin
         c64_slow_ba_block => c64_slow_ba_block,
         debug_addr => core_addr,
         debug_sp   => open,
+        trace_out     => trace_out,
         debug_opfetch => open,
         debug_din  => core_din,
         debug_dout => core_dout,

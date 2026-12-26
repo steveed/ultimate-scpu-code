@@ -8,6 +8,8 @@ use work.dma_bus_pkg.all;
 use work.io_bus_pkg.all;
 
 entity scpu128_fw_bridge is
+generic (
+    g_clock_hz         : natural := 62_500_000 );
 port (
     clock              : in  std_logic;
     reset              : in  std_logic;
@@ -451,9 +453,9 @@ begin
                 dma_wd <= (others => '0');
             end if;
 
-            -- Free-running millisecond counter (sys_clock / 62500) for the
+            -- Free-running millisecond counter (sys_clock / 1000) for the
             -- firmware's hand-off windows.
-            if ms_div = to_unsigned(62499, ms_div'length) then
+            if ms_div = to_unsigned(g_clock_hz / 1000 - 1, ms_div'length) then
                 ms_div <= (others => '0');
                 ms_counter <= ms_counter + 1;
             else

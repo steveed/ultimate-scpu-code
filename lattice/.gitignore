@@ -1,0 +1,4 @@
+build/
+__pycache__/
+# CMD's ROM, which everyone has to supply for themselves.
+supercpu*.bin

@@ -8,6 +8,12 @@ use work.dma_bus_pkg.all;
 
 entity scpu128_core is
 generic (
+    -- System clock. Every interval below that is meant as a time follows it.
+    g_clock_hz       : natural := 62_500_000;
+    -- Decode an access from a registered copy of the 65816's address, data and
+    -- strobes instead of directly. This costs every access except a correctly
+    -- predicted fetch one clock, and lets slower FPGAs meet timing.
+    g_register_access : boolean := false;
     g_rom_base       : std_logic_vector(27 downto 0) := X"0F00000";
     g_ram_base       : std_logic_vector(27 downto 0) := X"3000000";
     g_c64_char_base  : std_logic_vector(27 downto 0) := X"2FA0000";
@@ -91,6 +97,8 @@ port (
     c64_slow_ba_block  : out std_logic := '0';
     debug_addr  : out std_logic_vector(23 downto 0);
     debug_sp    : out std_logic_vector(15 downto 0);
+    -- What SignalTap would show; for boards without it. May be left open.
+    trace_out       : out std_logic_vector(127 downto 0);
     debug_opfetch : out std_logic;
     debug_din   : out std_logic_vector(7 downto 0);
     debug_dout  : out std_logic_vector(7 downto 0);
@@ -177,6 +185,11 @@ end entity;
 architecture rtl of scpu128_core is
     signal cpu_reset_n : std_logic := '0';
     signal cpu_ce      : std_logic := '0';
+    -- Exact 20 MHz C64-mode Turbo cadence: add 20 MHz modulo the system clock,
+    -- both in units of 2.5 MHz. The rest of this comment is for 62.5 MHz; at
+    -- 50 MHz it is 8 modulo 20, with gaps of two or three clocks (40 ns).
+    constant c_turbo_step : natural := 8;
+    constant c_turbo_wrap : natural := g_clock_hz / 2_500_000 - c_turbo_step;
     -- Exact 20 MHz C64-mode Turbo cadence from the 62.5 MHz system clock.
     -- Adding 8 modulo 25 emits eight enables every 25 clocks, with gaps of
     -- three or four clocks. The phase runs independently of RDY: if memory is
@@ -242,6 +255,12 @@ architecture rtl of scpu128_core is
     signal pred_phys_tag    : unsigned(14 downto 0) := (others => '0');  -- = t_fetch_cache_tag
     signal pred_valid       : std_logic := '0';
     signal pred_page_ok     : std_logic := '0';
+    -- What state_idle decodes: see g_register_access.
+    signal acc_addr    : std_logic_vector(23 downto 0) := (others => '0');
+    signal acc_d_out   : std_logic_vector(7 downto 0) := X"00";
+    signal acc_read, acc_write, acc_vpa, acc_vda, acc_vpb, acc_opfetch, acc_we
+                       : std_logic := '0';
+    signal acc_valid   : std_logic := '0';
     signal pred_read_q      : std_logic := '0';
     signal pred_valid_bit_q : std_logic := '0';
     signal mmu_reloc        : std_logic := '0';
@@ -354,6 +373,8 @@ architecture rtl of scpu128_core is
     -- enable must stay well under that or the address is presented too late to
     -- dispatch in the same period. Four clocks is 64 ns: clear of the read
     -- completion pipeline and still 19 clocks ahead of prepare_dma.
+    -- These are clocks and not time, whatever g_clock_hz is: at 50 MHz three,
+    -- about as long, cost every read an extra host cycle.
     constant c_slow_ce_delay : natural := 4;
     signal phi2_fall_pipe : std_logic_vector(c_slow_ce_delay - 2 downto 0)
                           := (others => '0');
@@ -428,7 +449,7 @@ architecture rtl of scpu128_core is
     -- isolated final RAM write.
     signal mirror_combine_age   : unsigned(8 downto 0) := (others => '0');
     constant c_mirror_combine_age_max : unsigned(8 downto 0) :=
-        (others => '1');
+        to_unsigned(g_clock_hz / 100_000 * 511 / 625, 9);
 
     signal mirror_post_valid  : std_logic;
     signal mirror_pending_valid : std_logic;
@@ -455,7 +476,8 @@ architecture rtl of scpu128_core is
     -- a bare C64 both read clean). After a C64-mode CIA1 ($DCxx) I/O write we
     -- hold the next CIA1 I/O read off for this many core clocks. Only CIA1 is
     -- gated, so VIC, raster, CIA2/JiffyDOS reads are unchanged.
-    constant c_cia_settle     : unsigned(9 downto 0) := to_unsigned(64, 10);
+    constant c_cia_settle     : unsigned(9 downto 0) :=
+        to_unsigned(g_clock_hz / 100_000 * 64 / 625, 10);
     signal io_settle_cnt      : unsigned(9 downto 0) := (others => '0');
     signal cia_settle_block   : std_logic;
     signal mem_resp_data_q : std_logic_vector(31 downto 0) := (others => '0');
@@ -1859,7 +1881,7 @@ begin
     begin
         if rising_edge(clock) then
             slow_ce <= '0';
-            if slow_div = 61 then
+            if slow_div = g_clock_hz / 1_000_000 - 1 then
                 slow_div <= (others => '0');
                 slow_ce  <= '1';
             else
@@ -1871,10 +1893,10 @@ begin
             -- phase-lock the accelerator clock to a software speed switch.
             if reset = '1' or soft_reset = '1' or enable = '0' then
                 turbo_phase <= (others => '0');
-            elsif turbo_phase >= 17 then
-                turbo_phase <= turbo_phase - 17;
+            elsif turbo_phase >= c_turbo_wrap then
+                turbo_phase <= turbo_phase - c_turbo_wrap;
             else
-                turbo_phase <= turbo_phase + 8;
+                turbo_phase <= turbo_phase + c_turbo_step;
             end if;
             -- DROP TO 1 MHz AUTOMATICALLY FOR IEC, as well as on request.
             --
@@ -1987,7 +2009,7 @@ begin
                 -- faster than xscpu64 and changed its phase whenever readiness
                 -- changed, breaking cycle-counted raster searches even when
                 -- each individual VIC access had correct host-bus timing.
-                if turbo_phase >= 17 then
+                if turbo_phase >= c_turbo_wrap then
                     ce_src <= '1';
                 else
                     ce_src <= '0';
@@ -2033,13 +2055,13 @@ begin
     stp_trace(0) <= irq_n;
     stp_trace(1) <= nmi_n;
     stp_trace(2) <= cpu_irq_n;
-    stp_trace(3) <= cpu_vpb;
-    stp_trace(4) <= cpu_vpa;
-    stp_trace(5) <= cpu_vda;
-    stp_trace(6) <= cpu_we;
+    stp_trace(3) <= acc_vpb;
+    stp_trace(4) <= acc_vpa;
+    stp_trace(5) <= acc_vda;
+    stp_trace(6) <= acc_we;
     stp_trace(7) <= c64_mode;
-    stp_trace(31 downto 8) <= cpu_addr;
-    stp_trace(39 downto 32) <= cpu_d_out;
+    stp_trace(31 downto 8) <= acc_addr;
+    stp_trace(39 downto 32) <= acc_d_out;
     stp_trace(47 downto 40) <= cpu_d_in;
     stp_trace(63 downto 48) <= cpu_debug_pc;
     stp_trace(71 downto 64) <= cpu_debug_ir;
@@ -2060,6 +2082,7 @@ begin
     stp_trace(126 downto 122) <= cia1_icr_mask;
     stp_trace(127) <= dd00_hit;
 
+    trace_out <= stp_trace_q;
     p_stp_trace : process(clock)
     begin
         if rising_edge(clock) then
@@ -2137,7 +2160,7 @@ begin
     -- operation, froze the core, and sat on the critical path into
     -- last_brk_addr. Simulation does the same job with full instruction
     -- context -- see fpga/scpu128/vhdl_sim.
-    debug_addr <= cpu_addr;
+    debug_addr <= acc_addr;
     debug_sp   <= cpu_debug_sp;
     debug_opfetch <= '1' when mem_state = state_ready and
                               pending_opfetch = '1' else '0';
@@ -2146,8 +2169,8 @@ begin
     -- a missing source, a masked IRQ, NMI traffic and an interrupt-entry storm.
     debug_din  <= std_logic_vector(dbg_irq_edges);
     debug_dout <= std_logic_vector(dbg_all_vectors) & dbg_irq_sync;
-    debug_flags <= cpu_mlb & cpu_vpb & cpu_vda & cpu_vpa &
-                   cpu_we & (running_i and not cpu_rdy_out) &
+    debug_flags <= cpu_mlb & acc_vpb & acc_vda & acc_vpa &
+                   acc_we & (running_i and not cpu_rdy_out) &
                    std_logic(tick_count(20)) & running_i;
     debug_reset_vector_l <= cpu_debug_pc(7 downto 0);
     debug_reset_vector_h <= cpu_debug_pc(15 downto 8);
@@ -2267,14 +2290,14 @@ begin
     p_boot_hits: process(clock)
     begin
         if rising_edge(clock) then
-            if cpu_opfetch = '1' and running_i = '1' then
+            if acc_opfetch = '1' and running_i = '1' then
                 -- Positive control, and the first-fetch bank capture.
                 if boot_hits(5) = '0' then
                     boot_hits(5) <= '1';
-                    boot_bank <= cpu_addr(23 downto 16);
+                    boot_bank <= acc_addr(23 downto 16);
                 end if;
 
-                case cpu_addr(15 downto 0) is
+                case acc_addr(15 downto 0) is
                 when X"01A2" =>                  -- LDA $D20C, the gate read
                     boot_hits(0) <= '1';
                 when X"01BA" =>                  -- taken when $D20C was NONZERO
@@ -2470,13 +2493,13 @@ begin
                 dbg_irq_prev <= dbg_irq_sync;
 
                 if cpu_ce = '1' then
-                    if dbg_vpb_prev = '1' and cpu_vpb = '0' then
+                    if dbg_vpb_prev = '1' and acc_vpb = '0' then
                         dbg_all_vectors <= dbg_all_vectors + 1;
                         if dbg_irq_sync = '0' then
                             dbg_irq_vectors <= dbg_irq_vectors + 1;
                         end if;
                     end if;
-                    dbg_vpb_prev <= cpu_vpb;
+                    dbg_vpb_prev <= acc_vpb;
                 end if;
             end if;
         end if;
@@ -2496,8 +2519,8 @@ begin
                     dbg_mq_wait_seen <= '1';
                 end if;
 
-                if cpu_step = '1' and cpu_opfetch = '1' and c64_mode = '1' then
-                    if cpu_addr(15 downto 0) = X"FF48" and
+                if cpu_step = '1' and acc_opfetch = '1' and c64_mode = '1' then
+                    if acc_addr(15 downto 0) = X"FF48" and
                        cpu_d_in_mux /= X"48" and dbg_bad_fetch_valid = '0'
                     then
                         -- $F6 is what the CPU consumed. $F7 identifies the
@@ -2537,7 +2560,7 @@ begin
                         dbg_bad_fetch_valid <= '1';
                     end if;
 
-                    case cpu_addr(15 downto 0) is
+                    case acc_addr(15 downto 0) is
                     when X"FF48" =>
                         dbg_irq_entries <= dbg_irq_entries + 1;
                         dbg_irq_progress <= X"01";
@@ -2780,6 +2803,42 @@ begin
         end if;
     end process;
 
+    g_direct_access: if not g_register_access generate
+        acc_addr    <= cpu_addr;
+        acc_d_out   <= cpu_d_out;
+        acc_read    <= mem_read;
+        acc_write   <= mem_write;
+        acc_vpa     <= cpu_vpa;
+        acc_vda     <= cpu_vda;
+        acc_vpb     <= cpu_vpb;
+        acc_opfetch <= cpu_opfetch;
+        acc_we      <= cpu_we;
+        acc_valid   <= '1';
+    end generate;
+
+    g_registered_access: if g_register_access generate
+        p_access: process(clock)
+        begin
+            if rising_edge(clock) then
+                acc_addr    <= cpu_addr;
+                acc_d_out   <= cpu_d_out;
+                acc_read    <= mem_read;
+                acc_write   <= mem_write;
+                acc_vpa     <= cpu_vpa;
+                acc_vda     <= cpu_vda;
+                acc_vpb     <= cpu_vpb;
+                acc_opfetch <= cpu_opfetch;
+                acc_we      <= cpu_we;
+                -- An internal cycle steps the CPU without leaving state_idle,
+                -- so the copy is only good if the CPU did not move just now.
+                acc_valid   <= mem_access and not cpu_step;
+                if mem_state /= state_idle then
+                    acc_valid <= '0';
+                end if;
+            end if;
+        end process;
+    end generate;
+
     p_fetch_cache_ram: process(clock)
     begin
         if rising_edge(clock) then
@@ -2791,14 +2850,18 @@ begin
             -- CPU presented the address - on a paced Turbo enable - where
             -- the registered index cost a third and fourth clock (measured:
             -- 4 clocks per hit, 75% of all accesses).
-            if cpu_step = '1' then
+            if cpu_step = '1' or
+               (g_register_access and mem_state = state_idle and acc_valid = '0')
+            then
                 -- The CPU is moving on: read the predicted next line, so a
                 -- sequential fetch can be confirmed in the very next clock.
+                -- (With g_register_access that clock reads it once more: the
+                -- copy of the address used below is only valid after it.)
                 fetch_cache_data_q <= fetch_cache_data_ram(to_integer(pred_addr(10 downto 2)));
                 fetch_cache_tag_q <= fetch_cache_tag_ram(to_integer(pred_addr(10 downto 2)));
             else
-                fetch_cache_data_q <= fetch_cache_data_ram(to_integer(unsigned(cpu_addr(10 downto 2))));
-                fetch_cache_tag_q <= fetch_cache_tag_ram(to_integer(unsigned(cpu_addr(10 downto 2))));
+                fetch_cache_data_q <= fetch_cache_data_ram(to_integer(unsigned(acc_addr(10 downto 2))));
+                fetch_cache_tag_q <= fetch_cache_tag_ram(to_integer(unsigned(acc_addr(10 downto 2))));
             end if;
             pred_read_q <= cpu_step;
             pred_valid_bit_q <= fetch_cache_valid(to_integer(pred_addr(10 downto 2)));
@@ -2872,14 +2935,14 @@ begin
             -- CHAREN & (HIRAM|LORAM); inline them rather than call is_io_address()
             -- (whose extra address decode landed on the read-classification
             -- critical path and cost timing).
-            interrupt_icr_ack := mem_read = '1' and
+            interrupt_icr_ack := acc_read = '1' and
                                  c64_mode = '1' and
-                                 cpu_addr(23 downto 16) = X"00" and
+                                 acc_addr(23 downto 16) = X"00" and
                                  port_map(2) = '1' and
                                  (port_map(1) = '1' or port_map(0) = '1') and
-                                 ((cpu_addr(15 downto 0) = X"DC0D" and
+                                 ((acc_addr(15 downto 0) = X"DC0D" and
                                    irq_n = '0') or
-                                  (cpu_addr(15 downto 0) = X"DD0D" and
+                                  (acc_addr(15 downto 0) = X"DD0D" and
                                    nmi_n = '0'));
             mem_req_i <= c_mem_req_32_init;
             mem_req_i.tag <= g_mem_tag;
@@ -3193,24 +3256,54 @@ begin
                 case mem_state is
                 when state_idle =>
                     fetch_bypass <= '0';
+                    if g_register_access and acc_valid = '0' then
+                        -- The copy is not ready yet, but a predicted hit can be
+                        -- confirmed from registers alone; it is the same test
+                        -- and result as PREDICTED HIT below. pred_page_ok keeps
+                        -- it away from everything decoded ahead of that.
+                        -- The rest may load regardless: if this is not a hit,
+                        -- the full decode writes it again next clock.
+                        pending_addr <= pred_phys_tag & pred_addr(10 downto 0);
+                        pending_cpu_addr <= std_logic_vector(pred_addr);
+                        pending_low <= pred_addr(1 downto 0);
+                        pending_read <= '1';
+                        pending_vpa <= cpu_vpa;
+                        pending_opfetch <= cpu_opfetch;
+                        pending_mirror <= '0';
+                        pending_dma_io <= '0';
+                        pending_fetch <= '1';
+                        if mem_read = '1' and
+                           pred_valid = '1' and pred_read_q = '1' and
+                           pred_page_ok = '1' and fetch_bypass = '1' and
+                           unsigned(cpu_addr) = pred_addr and
+                           pred_valid_bit_q = '1' and
+                           fetch_cache_tag_q = pred_phys_tag
+                        then
+                            fetch_hit_pulse <= '1';
+                            rdy_q <= '1';
+                            fetch_bypass <= '1';
+                            pred_addr <= pred_addr + 1;
+                            mem_state <= state_ready;
+                        end if;
+                    else
                     if jiffy_critical = '1' then
                         dbg_jiffy_seen <= '1';
                     end if;
                     -- A write that can change the memory map (MMU window,
                     -- I/O block incl. the MMU and SuperCPU registers, CPU
                     -- port) drops the prediction until the next lookup.
-                    if mem_write = '1' and
-                       (cpu_addr(15 downto 8) = X"FF" or
-                        cpu_addr(15 downto 12) = X"D" or
-                        is_cpu_port_address(cpu_addr))
+                    if acc_write = '1' and
+                       (acc_addr(15 downto 8) = X"FF" or
+                        acc_addr(15 downto 12) = X"D" or
+                        is_cpu_port_address(acc_addr))
                     then
                         pred_valid <= '0';
                     end if;
-                    if mem_write = '1' and c64_mode = '1' and
-                       cpu_addr(23 downto 16) = X"00"
+                    if acc_write = '1' and c64_mode = '1' and
+                       acc_addr(23 downto 16) = X"00"
                     then
                         dbg_map_any(to_integer(unsigned(port_map))) <= '1';
-                        if cpu_addr(15 downto 12) = X"D" then
+                        if acc_addr(15 downto 12) = X"D" then
                             dbg_map_d(to_integer(unsigned(port_map))) <= '1';
                             -- I/O banked out: CHAREN low, or both ROM lines
                             -- low. Either way $D000-$DFFF is RAM for writes.
@@ -3222,14 +3315,14 @@ begin
                             end if;
                         end if;
                     end if;
-                    if mem_write = '1' and c64_mode = '1' and
-                       cpu_addr(23 downto 16) = X"00" and
-                       cpu_addr(15 downto 0) = X"D011" and
-                       is_io_address(cpu_addr, mmu_cr, c64_mode, port_map)
+                    if acc_write = '1' and c64_mode = '1' and
+                       acc_addr(23 downto 16) = X"00" and
+                       acc_addr(15 downto 0) = X"D011" and
+                       is_io_address(acc_addr, mmu_cr, c64_mode, port_map)
                     then
-                        c64_vic_d011 <= cpu_d_out(6 downto 0);
+                        c64_vic_d011 <= acc_d_out(6 downto 0);
                     end if;
-                    if mem_read = '1' or mem_write = '1' then
+                    if acc_read = '1' or acc_write = '1' then
                         pending_fetch <= '0';
 
                         -- Mapping-coherence boundary. The buffer is physically
@@ -3242,21 +3335,21 @@ begin
                         -- and flushing there emptied the cache tens of times
                         -- per FOR/NEXT iteration (C128 mode ran 75 jiffies
                         -- where C64 mode ran 46 on the same core).
-                        if mem_write = '1' and
-                           (is_cpu_port_address(cpu_addr) or
-                            scpu_io_internal(cpu_addr))
+                        if acc_write = '1' and
+                           (is_cpu_port_address(acc_addr) or
+                            scpu_io_internal(acc_addr))
                         then
                             flush_fetch := true;
                         end if;
 
                         -- RAMLink control is snooped by the SuperCPU glue, but
                         -- the write must still continue to cartridge I/O.
-                        if mem_write = '1' and
-                           is_io_address(cpu_addr, mmu_cr, c64_mode, port_map)
+                        if acc_write = '1' and
+                           is_io_address(acc_addr, mmu_cr, c64_mode, port_map)
                         then
-                            if cpu_addr(15 downto 0) = X"DF7E" then
+                            if acc_addr(15 downto 0) = X"DF7E" then
                                 ramlink <= '1';
-                            elsif cpu_addr(15 downto 0) = X"DF7F" then
+                            elsif acc_addr(15 downto 0) = X"DF7F" then
                                 ramlink <= '0';
                             end if;
                         end if;
@@ -3275,16 +3368,16 @@ begin
                         -- DRAM path, where the C64 arm of
                         -- c128_system_rom_visible() returns plain KERNAL ROM --
                         -- which is what hardware measures there.
-                        if is_mmu_config_address(cpu_addr) and c64_mode = '0' then
-                            pending_addr <= resize(unsigned(cpu_addr), pending_addr'length);
-                            pending_cpu_addr <= cpu_addr;
-                            pending_low <= unsigned(cpu_addr(1 downto 0));
-                            pending_read <= mem_read;
-                            pending_vpa <= cpu_vpa;
-                            pending_opfetch <= cpu_opfetch;
+                        if is_mmu_config_address(acc_addr) and c64_mode = '0' then
+                            pending_addr <= resize(unsigned(acc_addr), pending_addr'length);
+                            pending_cpu_addr <= acc_addr;
+                            pending_low <= unsigned(acc_addr(1 downto 0));
+                            pending_read <= acc_read;
+                            pending_vpa <= acc_vpa;
+                            pending_opfetch <= acc_opfetch;
 
-                            if mem_read = '1' then
-                                case cpu_addr(15 downto 0) is
+                            if acc_read = '1' then
+                                case acc_addr(15 downto 0) is
                                 when X"FF00" =>
                                     data_byte := c128_mmu_read_data(c128_mmu_regs, 0);
                                 when X"FF01" =>
@@ -3300,11 +3393,11 @@ begin
                                 end case;
                                 cpu_d_in <= data_byte;
                             else
-                                data_byte := cpu_d_out;
-                                case cpu_addr(15 downto 0) is
+                                data_byte := acc_d_out;
+                                case acc_addr(15 downto 0) is
                                 when X"FF00" =>
-                                    mmu_cr <= cpu_d_out;
-                                    c128_mmu_regs(0) <= cpu_d_out;
+                                    mmu_cr <= acc_d_out;
+                                    c128_mmu_regs(0) <= acc_d_out;
                                 when X"FF01" =>
                                     mmu_cr <= c128_mmu_regs(1);
                                     c128_mmu_regs(0) <= c128_mmu_regs(1);
@@ -3322,14 +3415,14 @@ begin
                                 end case;
                             end if;
 
-                            if mem_read = '0' then
+                            if acc_read = '0' then
                                 stall_cnt <= unsigned(mmu_stall);
                             end if;
                             mem_state <= state_ready;
-                        elsif mem_read = '1' and
+                        elsif acc_read = '1' and
                               c64_mode = '0' and
-                              cpu_addr(23 downto 16) = X"00" and
-                              cpu_addr(15 downto 12) = X"D" and
+                              acc_addr(23 downto 16) = X"00" and
+                              acc_addr(15 downto 12) = X"D" and
                               charrom_map = '1'
                         then
                             -- C128 CPU-VISIBLE CHARACTER ROM. I/O banked OUT
@@ -3349,14 +3442,14 @@ begin
                             -- condition was tried and measured: seed 13 went
                             -- -0.488 to -0.988. Do not merge again.
                             next_addr := unsigned(g_c64_char_base(25 downto 0));
-                            next_addr(11 downto 0) := unsigned(cpu_addr(11 downto 0));
+                            next_addr(11 downto 0) := unsigned(acc_addr(11 downto 0));
 
                             pending_addr <= next_addr;
-                            pending_cpu_addr <= cpu_addr;
+                            pending_cpu_addr <= acc_addr;
                             pending_low <= next_addr(1 downto 0);
                             pending_read <= '1';
-                            pending_vpa <= cpu_vpa;
-                            pending_opfetch <= cpu_opfetch;
+                            pending_vpa <= acc_vpa;
+                            pending_opfetch <= acc_opfetch;
                             pending_mirror <= '0';
                             pending_dma_io <= '0';
 
@@ -3365,10 +3458,10 @@ begin
                             fetch_cache_lookup_ready <= '0';
                             mem_state <= state_fetch_lookup;
                             fetch_bypass <= '1';
-                        elsif mem_read = '1' and
+                        elsif acc_read = '1' and
                               c64_mode = '1' and
-                              cpu_addr(23 downto 16) = X"00" and
-                              cpu_addr(15 downto 12) = X"D" and
+                              acc_addr(23 downto 16) = X"00" and
+                              acc_addr(15 downto 12) = X"D" and
                               port_map(2) = '0' and
                               (port_map(1) or port_map(0)) = '1' and
                               not interrupt_icr_ack
@@ -3385,14 +3478,14 @@ begin
                             -- machine; C64 mode must serve the C64 half, which
                             -- differs in 97 bytes (lowercase/shifted set).
                             next_addr(12) := '1';
-                            next_addr(11 downto 0) := unsigned(cpu_addr(11 downto 0));
+                            next_addr(11 downto 0) := unsigned(acc_addr(11 downto 0));
 
                             pending_addr <= next_addr;
-                            pending_cpu_addr <= cpu_addr;
+                            pending_cpu_addr <= acc_addr;
                             pending_low <= next_addr(1 downto 0);
                             pending_read <= '1';
-                            pending_vpa <= cpu_vpa;
-                            pending_opfetch <= cpu_opfetch;
+                            pending_vpa <= acc_vpa;
+                            pending_opfetch <= acc_opfetch;
                             pending_mirror <= '0';
                             pending_dma_io <= '0';
 
@@ -3401,10 +3494,10 @@ begin
                             fetch_cache_lookup_ready <= '0';
                             mem_state <= state_fetch_lookup;
                             fetch_bypass <= '1';
-                        elsif is_io_address(cpu_addr, mmu_cr, c64_mode, port_map) and
-                              not scpu_io_internal(cpu_addr) and
-                              mem_read = '1' and
-                              cpu_addr(15 downto 10) = "110110"
+                        elsif is_io_address(acc_addr, mmu_cr, c64_mode, port_map) and
+                              not scpu_io_internal(acc_addr) and
+                              acc_read = '1' and
+                              acc_addr(15 downto 10) = "110110"
                         then
                             -- SUPERCPU V2 FULL-BYTE COLOUR-RAM CACHE.
                             --
@@ -3424,14 +3517,14 @@ begin
                             else
                                 next_addr := unsigned(g_c128_rom_base(25 downto 0));
                             end if;
-                            next_addr(15 downto 0) := unsigned(cpu_addr(15 downto 0));
+                            next_addr(15 downto 0) := unsigned(acc_addr(15 downto 0));
 
                             pending_addr <= next_addr;
-                            pending_cpu_addr <= cpu_addr;
+                            pending_cpu_addr <= acc_addr;
                             pending_low <= next_addr(1 downto 0);
                             pending_read <= '1';
-                            pending_vpa <= cpu_vpa;
-                            pending_opfetch <= cpu_opfetch;
+                            pending_vpa <= acc_vpa;
+                            pending_opfetch <= acc_opfetch;
                             pending_mirror <= '0';
                             pending_dma_io <= '0';
 
@@ -3440,14 +3533,14 @@ begin
                             fetch_cache_lookup_ready <= '0';
                             mem_state <= state_fetch_lookup;
                             fetch_bypass <= '1';
-                        elsif (is_io_address(cpu_addr, mmu_cr, c64_mode, port_map) or
+                        elsif (is_io_address(acc_addr, mmu_cr, c64_mode, port_map) or
                                interrupt_icr_ack) and
-                              not scpu_io_internal(cpu_addr) then
+                              not scpu_io_internal(acc_addr) then
                             if mirror_pending_valid = '1' and
-                               cpu_addr(15 downto 0) /= X"DD00" and
+                               acc_addr(15 downto 0) /= X"DD00" and
                                not interrupt_icr_ack and
                                not (jiffy_critical = '1' and
-                                    cpu_addr(15 downto 0) = X"D030")
+                                    acc_addr(15 downto 0) = X"D030")
                             then
                                 -- Preserve host-bus ordering: posted RAM
                                 -- mirrors may drain behind ordinary shadow
@@ -3487,10 +3580,10 @@ begin
                             -- doing the comparison here put it in the state
                             -- machine's critical path and cost 1.2 ns, failing
                             -- timing outright.
-                            if cpu_addr(15 downto 0) = X"DD00" then
+                            if acc_addr(15 downto 0) = X"DD00" then
                                 dd00_hit  <= '1';
-                                dd00_read <= mem_read;
-                                dd00_data <= cpu_d_out;
+                                dd00_read <= acc_read;
+                                dd00_data <= acc_d_out;
                             end if;
                             -- CIA1 FAST-SERIAL, the block/burst data path.
                             --
@@ -3517,12 +3610,12 @@ begin
                             --
                             -- Real C128 chipset (VIC, SID, CIA1/2, VDC, colour
                             -- RAM): issue a cycle on the expansion bus.
-                            pending_addr <= resize(unsigned(cpu_addr), pending_addr'length);
-                            pending_cpu_addr <= cpu_addr;
-                            pending_read <= mem_read;
-                            pending_wdata <= cpu_d_out;
-                            pending_vpa <= cpu_vpa;
-                            pending_opfetch <= cpu_opfetch;
+                            pending_addr <= resize(unsigned(acc_addr), pending_addr'length);
+                            pending_cpu_addr <= acc_addr;
+                            pending_read <= acc_read;
+                            pending_wdata <= acc_d_out;
+                            pending_vpa <= acc_vpa;
+                            pending_opfetch <= acc_opfetch;
 
                             -- A CIA ICR read is also its interrupt acknowledge.
                             -- interrupt_icr_ack only reaches here when $DC0D/$DD0D
@@ -3536,7 +3629,7 @@ begin
                             -- would leave /IRQ or /NMI asserted.
                             if interrupt_icr_ack then
                                 pending_mirror <= '0';
-                                if cpu_addr(15 downto 0) = X"DC0D" then
+                                if acc_addr(15 downto 0) = X"DC0D" then
                                     cia1_icr_flags <= (others => '0');
                                 end if;
                                 if dbg_icr_recover /= X"FF" then
@@ -3544,8 +3637,8 @@ begin
                                 end if;
                             end if;
 
-                            if mem_read = '0' and
-                               cpu_addr(15 downto 10) = "110110"
+                            if acc_read = '0' and
+                               acc_addr(15 downto 10) = "110110"
                             then
                                 -- Cache the complete byte in bank $01 first;
                                 -- state_write_complete then reuses the normal
@@ -3556,7 +3649,7 @@ begin
                                 else
                                     next_addr := unsigned(g_c128_rom_base(25 downto 0));
                                 end if;
-                                next_addr(15 downto 0) := unsigned(cpu_addr(15 downto 0));
+                                next_addr(15 downto 0) := unsigned(acc_addr(15 downto 0));
 
                                 pending_addr <= next_addr;
                                 pending_low <= next_addr(1 downto 0);
@@ -3569,14 +3662,14 @@ begin
                                 mem_req_i.address(1 downto 0) <= "00";
                                 mem_req_i.read_writen <= '0';
                                 mem_req_i.byte_en <= byte_enable(next_addr(1 downto 0));
-                                mem_req_i.data <= write_data(cpu_d_out, next_addr(1 downto 0));
+                                mem_req_i.data <= write_data(acc_d_out, next_addr(1 downto 0));
                                 mem_state <= state_req;
                             else
                                 io_req_valid          <= '1';
-                                io_req_rw             <= mem_read;
+                                io_req_rw             <= acc_read;
                                 io_req_io             <= '1';
-                                io_req_addr           <= unsigned(cpu_addr(15 downto 0));
-                                io_req_data           <= cpu_d_out;
+                                io_req_addr           <= unsigned(acc_addr(15 downto 0));
+                                io_req_data           <= acc_d_out;
 
                                 -- RELOCATE THE GRAPHICS VIDEO MATRIX, at
                                 -- the point the write is captured, with
@@ -3584,22 +3677,22 @@ begin
                                 -- other $D018 site for why this is
                                 -- permanent.
                                 if c_matrix_relocation and
-                                   c64_mode = '0' and mem_read = '0' and
-                                   cpu_addr(15 downto 0) = X"D018" and
-                                   cpu_d_out(7 downto 4) = "0111"
+                                   c64_mode = '0' and acc_read = '0' and
+                                   acc_addr(15 downto 0) = X"D018" and
+                                   acc_d_out(7 downto 4) = "0111"
                                 then
-                                    io_req_data <= "0011" & cpu_d_out(3 downto 0);
+                                    io_req_data <= "0011" & acc_d_out(3 downto 0);
                                 end if;
 
-                                if mem_read = '0' and
-                                   cpu_addr(15 downto 0) = X"D011"
+                                if acc_read = '0' and
+                                   acc_addr(15 downto 0) = X"D011"
                                 then
-                                    vic_bmm <= cpu_d_out(5);
+                                    vic_bmm <= acc_d_out(5);
                                 end if;
                                 pending_dma_io        <= '1';
-                                if mem_read = '0' and c64_mode = '1' and
-                                   cpu_addr(23 downto 16) = X"00" and
-                                   cpu_addr(15 downto 12) = X"D"
+                                if acc_read = '0' and c64_mode = '1' and
+                                   acc_addr(23 downto 16) = X"00" and
+                                   acc_addr(15 downto 12) = X"D"
                                 then
                                     dbg_d_io <= dbg_d_io + 1;
                                 end if;
@@ -3608,36 +3701,36 @@ begin
 
                             if c_matrix_relocation and
                                c64_mode = '0' and
-                               cpu_addr(15 downto 0) = X"D018" and
-                               mem_read = '0' and
-                               cpu_d_out(7 downto 4) = "0111"
+                               acc_addr(15 downto 0) = X"D018" and
+                               acc_read = '0' and
+                               acc_d_out(7 downto 4) = "0111"
                             then
-                                dma_req_i.data <= "0011" & cpu_d_out(3 downto 0);
+                                dma_req_i.data <= "0011" & acc_d_out(3 downto 0);
                             end if;
 
-                            if cpu_addr(15 downto 0) = X"D011" and
-                               mem_read = '0'
+                            if acc_addr(15 downto 0) = X"D011" and
+                               acc_read = '0'
                             then
-                                vic_bmm <= cpu_d_out(5);
+                                vic_bmm <= acc_d_out(5);
                             end if;
                             end if;
-                        elsif is_io_address(cpu_addr, mmu_cr, c64_mode, port_map) then
-                            pending_addr <= resize(unsigned(cpu_addr), pending_addr'length);
-                            pending_cpu_addr <= cpu_addr;
-                            pending_low <= unsigned(cpu_addr(1 downto 0));
-                            pending_read <= mem_read;
-                            pending_vpa <= cpu_vpa;
-                            pending_opfetch <= cpu_opfetch;
+                        elsif is_io_address(acc_addr, mmu_cr, c64_mode, port_map) then
+                            pending_addr <= resize(unsigned(acc_addr), pending_addr'length);
+                            pending_cpu_addr <= acc_addr;
+                            pending_low <= unsigned(acc_addr(1 downto 0));
+                            pending_read <= acc_read;
+                            pending_vpa <= acc_vpa;
+                            pending_opfetch <= acc_opfetch;
 
-                            if mem_read = '1' then
+                            if acc_read = '1' then
                                 -- Gated: reads then fall through to io_read_data()'s
                                 -- "when others => X\"00\"", which is exactly what
                                 -- hardware returns for $D500-$D50B in C64 mode.
                                 -- It also gates off the col80 substitution
                                 -- below, which is meaningless there.
-                                if is_c128_mmu_address(cpu_addr) and c64_mode = '0' then
+                                if is_c128_mmu_address(acc_addr) and c64_mode = '0' then
                                     data_byte := c128_mmu_read_data(c128_mmu_regs,
-                                                                    to_integer(unsigned(cpu_addr(3 downto 0))));
+                                                                    to_integer(unsigned(acc_addr(3 downto 0))));
 
                                     -- $D505 bit 7 is the 40/80 COLUMN KEY, a
                                     -- hardware input rather than something
@@ -3648,18 +3741,18 @@ begin
                                     -- why it never wrote the VDC. Substitute
                                     -- the real state, sampled by firmware from
                                     -- the physical MMU.
-                                    if cpu_addr(15 downto 0) = X"D505" then
+                                    if acc_addr(15 downto 0) = X"D505" then
                                         data_byte(7) := col80;
                                     end if;
 
                                     cpu_d_in <= data_byte;
                                     mem_state <= state_ready;
-                                elsif cpu_addr(15 downto 0) = X"D600" then
+                                elsif acc_addr(15 downto 0) = X"D600" then
                                     -- VDC status: bit 7 set means ready for $D601 access.
                                     data_byte := X"80";
                                     cpu_d_in <= data_byte;
                                     mem_state <= state_ready;
-                                elsif cpu_addr(15 downto 0) = X"D601" then
+                                elsif acc_addr(15 downto 0) = X"D601" then
                                     vdc_data_read := false;
                                     case to_integer(vdc_selected_register) is
                                     when 18 =>
@@ -3734,18 +3827,18 @@ begin
                                         cpu_d_in <= data_byte;
                                         mem_state <= state_ready;
                                     end if;
-                                elsif cpu_addr(15 downto 8) = X"D2" or
-                                   cpu_addr(15 downto 8) = X"D3"
+                                elsif acc_addr(15 downto 8) = X"D2" or
+                                   acc_addr(15 downto 8) = X"D3"
                                 then
-                                    if cpu_addr(23 downto 16) = X"01" then
+                                    if acc_addr(23 downto 16) = X"01" then
                                         -- Ungated physical SRAM. Bank-$00's
                                         -- allocation registers and animation
                                         -- read quirk do not exist here.
-                                        private_addr <= unsigned(cpu_addr(8 downto 0));
+                                        private_addr <= unsigned(acc_addr(8 downto 0));
                                         private_en <= '1';
                                         mem_state <= state_private_wait;
                                     else
-                                        case cpu_addr(15 downto 0) is
+                                        case acc_addr(15 downto 0) is
                                         when X"D27C" =>
                                             data_byte := alloc_first_page;
                                             cpu_d_in <= data_byte;
@@ -3763,7 +3856,7 @@ begin
                                             cpu_d_in <= data_byte;
                                             mem_state <= state_ready;
                                         when others =>
-                                            private_addr <= unsigned(cpu_addr(8 downto 0));
+                                            private_addr <= unsigned(acc_addr(8 downto 0));
                                             private_en <= '1';
                                             data_byte := X"00";
                                             mem_state <= state_private_wait;
@@ -3778,7 +3871,7 @@ begin
                                     -- physical VIC, reads and writes both.
                                     -- The io_read_data() case for it is dead
                                     -- code. Adding $D019 here was a no-op.
-                                    data_byte := io_read_data(cpu_addr,
+                                    data_byte := io_read_data(acc_addr,
                                                               raster_counter,
                                                               vic_irq_flags,
                                                               vic_irq_mask,
@@ -3812,52 +3905,52 @@ begin
                                     -- never fire. PEEK(53429) AND 128 returned
                                     -- 0 as a result. THIS is the branch that
                                     -- actually serves $D0Bx.
-                                    if cpu_addr(15 downto 4) = X"D0B" then
-                                        if cpu_addr(3 downto 0) = X"5" or
-                                           cpu_addr(3 downto 0) = X"6"
+                                    if acc_addr(15 downto 4) = X"D0B" then
+                                        if acc_addr(3 downto 0) = X"5" or
+                                           acc_addr(3 downto 0) = X"6"
                                         then
                                             data_byte(7) := jiffy;
                                             data_byte(6) := not turbo;
-                                        elsif cpu_addr(3 downto 0) = X"8" or
-                                              cpu_addr(3 downto 0) = X"9"
+                                        elsif acc_addr(3 downto 0) = X"8" or
+                                              acc_addr(3 downto 0) = X"9"
                                         then
                                             data_byte(6) := data_byte(6) or (not turbo);
                                         end if;
                                     end if;
 
                                     cpu_d_in <= data_byte;
-                                    if cpu_addr(15 downto 0) = X"DC0D" then
+                                    if acc_addr(15 downto 0) = X"DC0D" then
                                         cia1_icr_flags <= (others => '0');
                                     end if;
                                     mem_state <= state_ready;
                                 end if;
                             else
-                                data_byte := cpu_d_out;
+                                data_byte := acc_d_out;
 
-                                if is_c128_mmu_address(cpu_addr) and c64_mode = '0' then
+                                if is_c128_mmu_address(acc_addr) and c64_mode = '0' then
                                     stall_cnt <= unsigned(mmu_stall);
                                 end if;
 
-                                case cpu_addr(15 downto 0) is
+                                case acc_addr(15 downto 0) is
                                 when X"D500" =>
                                     -- Gated: in C64 mode $D5xx is the SID
                                     -- mirror, and a game poking here would
                                     -- otherwise reprogram the RAM decoder.
                                     if c64_mode = '0' then
-                                        c128_mmu_regs(0) <= cpu_d_out;
-                                        mmu_cr <= cpu_d_out;
+                                        c128_mmu_regs(0) <= acc_d_out;
+                                        mmu_cr <= acc_d_out;
                                     end if;
                                 when X"D501" =>
-                                    c128_mmu_regs(1) <= cpu_d_out;
+                                    c128_mmu_regs(1) <= acc_d_out;
                                 when X"D502" =>
-                                    c128_mmu_regs(2) <= cpu_d_out;
+                                    c128_mmu_regs(2) <= acc_d_out;
                                 when X"D503" =>
-                                    c128_mmu_regs(3) <= cpu_d_out;
+                                    c128_mmu_regs(3) <= acc_d_out;
                                 when X"D504" =>
-                                    c128_mmu_regs(4) <= cpu_d_out;
+                                    c128_mmu_regs(4) <= acc_d_out;
                                 when X"D505" =>
                                     if c64_mode = '0' then
-                                        if cpu_d_out(6) = '1' then
+                                        if acc_d_out(6) = '1' then
                                             -- C64 MODE ENGAGES HERE.
                                             c64_mode <= '1';
 
@@ -3937,41 +4030,41 @@ begin
                                             optim_reg <= X"C7";
                                         else
                                             c128_mmu_regs(5) <= (c128_mmu_regs(5) and X"80") or
-                                                                (cpu_d_out and X"7F");
+                                                                (acc_d_out and X"7F");
                                         end if;
                                     end if;
                                 when X"D506" =>
                                     if c64_mode = '0' then
-                                        c128_mmu_regs(6) <= cpu_d_out;
+                                        c128_mmu_regs(6) <= acc_d_out;
                                     end if;
                                 when X"D507" =>
                                     if c64_mode = '0' then
-                                        c128_mmu_regs(7) <= cpu_d_out;
+                                        c128_mmu_regs(7) <= acc_d_out;
                                     end if;
                                 when X"D508" =>
                                     if c64_mode = '0' then
-                                        c128_mmu_regs(8) <= cpu_d_out;
+                                        c128_mmu_regs(8) <= acc_d_out;
                                     end if;
                                 when X"D509" =>
                                     if c64_mode = '0' then
-                                        c128_mmu_regs(9) <= cpu_d_out;
+                                        c128_mmu_regs(9) <= acc_d_out;
                                     end if;
                                 when X"D50A" =>
                                     if c64_mode = '0' then
-                                        c128_mmu_regs(10) <= cpu_d_out;
+                                        c128_mmu_regs(10) <= acc_d_out;
                                     end if;
                                 when X"D50B" =>
-                                    c128_mmu_regs(11) <= cpu_d_out;
+                                    c128_mmu_regs(11) <= acc_d_out;
                                 when X"D600" =>
-                                    vdc_selected_register <= unsigned(cpu_d_out(5 downto 0));
+                                    vdc_selected_register <= unsigned(acc_d_out(5 downto 0));
                                 when X"D601" =>
                                     case to_integer(vdc_selected_register) is
                                     when 18 =>
-                                        vdc_registers(18) <= cpu_d_out;
-                                        vdc_update_address(15 downto 8) <= unsigned(cpu_d_out);
+                                        vdc_registers(18) <= acc_d_out;
+                                        vdc_update_address(15 downto 8) <= unsigned(acc_d_out);
                                     when 19 =>
-                                        vdc_registers(19) <= cpu_d_out;
-                                        vdc_update_address(7 downto 0) <= unsigned(cpu_d_out);
+                                        vdc_registers(19) <= acc_d_out;
+                                        vdc_update_address(7 downto 0) <= unsigned(acc_d_out);
                                     when 30 =>
                                         -- BLOCK FILL or BLOCK COPY.
                                         --
@@ -3987,12 +4080,12 @@ begin
                                         -- cells kept their uninitialised
                                         -- contents. Scrolling, which uses copy,
                                         -- was equally invisible.
-                                        vdc_registers(30) <= cpu_d_out;
+                                        vdc_registers(30) <= acc_d_out;
 
-                                        if cpu_d_out = X"00" then
+                                        if acc_d_out = X"00" then
                                             vdc_burst_count <= to_unsigned(256, vdc_burst_count'length);
                                         else
-                                            vdc_burst_count <= resize(unsigned(cpu_d_out), vdc_burst_count'length);
+                                            vdc_burst_count <= resize(unsigned(acc_d_out), vdc_burst_count'length);
                                         end if;
 
                                         vdc_burst_addr <= vdc_update_address;
@@ -4002,7 +4095,7 @@ begin
                                         vdc_burst_copy <= vdc_registers(24)(7);
 
                                         vdcq_data_i <= vdc_registers(24)(7) & (not vdc_registers(24)(7)) &
-                                                       "000000" & std_logic_vector(vdc_update_address) & cpu_d_out;
+                                                       "000000" & std_logic_vector(vdc_update_address) & acc_d_out;
                                         vdcq_we_i <= '1';
                                         vdcq_pend_valid <= '1';
                                         if vdc_registers(24)(7) = '1' then
@@ -4011,8 +4104,8 @@ begin
                                             vdcq_pend_data <= "11000000" & X"0000" & vdc_registers(31);
                                         end if;
                                     when 31 =>
-                                        vdc_registers(31) <= cpu_d_out;
-                                        vdcq_data_i <= "00000000" & std_logic_vector(vdc_update_address) & cpu_d_out;
+                                        vdc_registers(31) <= acc_d_out;
+                                        vdcq_data_i <= "00000000" & std_logic_vector(vdc_update_address) & acc_d_out;
                                         vdcq_we_i <= '1';
                                         vdc_next_address := vdc_update_address +
                                                             to_unsigned(1, vdc_next_address'length);
@@ -4021,22 +4114,22 @@ begin
                                         vdc_registers(19) <= std_logic_vector(vdc_next_address(7 downto 0));
                                     when others =>
                                         if vdc_selected_register <= to_unsigned(36, vdc_selected_register'length) then
-                                            vdc_registers(to_integer(vdc_selected_register)) <= cpu_d_out;
+                                            vdc_registers(to_integer(vdc_selected_register)) <= acc_d_out;
                                         end if;
                                     end case;
                                 when X"D019" =>
-                                    vic_irq_flags <= vic_irq_flags and not cpu_d_out(3 downto 0);
+                                    vic_irq_flags <= vic_irq_flags and not acc_d_out(3 downto 0);
                                 when X"D01A" =>
-                                    vic_irq_mask <= cpu_d_out(3 downto 0);
+                                    vic_irq_mask <= acc_d_out(3 downto 0);
                                 when X"DC0D" =>
-                                    if cpu_d_out(7) = '1' then
-                                        cia1_icr_mask <= cia1_icr_mask or cpu_d_out(4 downto 0);
+                                    if acc_d_out(7) = '1' then
+                                        cia1_icr_mask <= cia1_icr_mask or acc_d_out(4 downto 0);
                                     else
-                                        cia1_icr_mask <= cia1_icr_mask and not cpu_d_out(4 downto 0);
+                                        cia1_icr_mask <= cia1_icr_mask and not acc_d_out(4 downto 0);
                                     end if;
                                 when X"DC0E" =>
-                                    cia1_cra <= cpu_d_out;
-                                    if (cpu_d_out and X"41") = X"41" then
+                                    cia1_cra <= acc_d_out;
+                                    if (acc_d_out and X"41") = X"41" then
                                         cia1_serial_div <= (others => '0');
                                         cia1_serial_pending <= '1';
                                     end if;
@@ -4076,20 +4169,20 @@ begin
                                     hwregs_enabled <= '0';
                                 when X"D0B2" =>
                                     if hwregs_enabled = '1' then
-                                        sys_1mhz <= cpu_d_out(6);
-                                        if cpu_d_out(7) = '0' then
+                                        sys_1mhz <= acc_d_out(6);
+                                        if acc_d_out(7) = '0' then
                                             hwregs_enabled <= '0';
                                         end if;
                                     end if;
                                 when X"D0B3" =>
                                     if hwregs_enabled = '1' then
                                         optim_reg <= (optim_reg and X"38") or
-                                                     (cpu_d_out and X"C7");
+                                                     (acc_d_out and X"C7");
                                     end if;
                                 when X"D0B4" =>
                                     if hwregs_enabled = '1' then
                                         optim_reg <= (optim_reg and X"3F") or
-                                                     (cpu_d_out and X"C0");
+                                                     (acc_d_out and X"C0");
                                     end if;
                                 when X"D0B6" =>
                                     if hwregs_enabled = '1' then
@@ -4101,11 +4194,11 @@ begin
                                     end if;
                                 when X"D0B8" =>
                                     if hwregs_enabled = '1' then
-                                        soft_1mhz <= cpu_d_out(7);
+                                        soft_1mhz <= acc_d_out(7);
                                     end if;
                                 when X"D0BC" =>
                                     if hwregs_enabled = '1' then
-                                        dos_ext <= cpu_d_out(7);
+                                        dos_ext <= acc_d_out(7);
                                     end if;
                                 when X"D0BE" =>
                                     if hwregs_enabled = '1' then
@@ -4117,42 +4210,42 @@ begin
                                     null;
                                 end case;
 
-                                if cpu_addr(15 downto 8) = X"D2" or
-                                   cpu_addr(15 downto 8) = X"D3"
+                                if acc_addr(15 downto 8) = X"D2" or
+                                   acc_addr(15 downto 8) = X"D3"
                                 then
-                                    private_wdata <= cpu_d_out;
-                                    if cpu_addr(23 downto 16) = X"01" then
+                                    private_wdata <= acc_d_out;
+                                    if acc_addr(23 downto 16) = X"01" then
                                         -- The physical bank-$01 path is never
                                         -- write-protected by the register gate.
-                                        private_addr <= unsigned(cpu_addr(8 downto 0));
+                                        private_addr <= unsigned(acc_addr(8 downto 0));
                                         private_en <= '1';
                                         private_we <= '1';
                                     else
-                                        case cpu_addr(15 downto 0) is
+                                        case acc_addr(15 downto 0) is
                                         when X"D27C" =>
                                             if hwregs_enabled = '1' then
-                                                alloc_first_page <= cpu_d_out;
+                                                alloc_first_page <= acc_d_out;
                                             end if;
                                         when X"D27D" =>
                                             if hwregs_enabled = '1' then
-                                                alloc_first_bank <= cpu_d_out;
+                                                alloc_first_bank <= acc_d_out;
                                             end if;
                                         when X"D27E" =>
-                                            alloc_last_page <= cpu_d_out;
+                                            alloc_last_page <= acc_d_out;
                                         when X"D27F" =>
                                             if hwregs_enabled = '1' then
-                                                alloc_last_bank <= cpu_d_out;
+                                                alloc_last_bank <= acc_d_out;
                                             end if;
                                         when others =>
                                             if hwregs_enabled = '1' then
-                                                private_addr <= unsigned(cpu_addr(8 downto 0));
+                                                private_addr <= unsigned(acc_addr(8 downto 0));
                                                 private_en <= '1';
                                                 private_we <= '1';
                                             end if;
                                         end case;
                                     end if;
                                     mem_state <= state_private_wait;
-                                elsif cpu_addr(15 downto 0) = X"D601" and
+                                elsif acc_addr(15 downto 0) = X"D601" and
                                       vdc_selected_register =
                                           to_unsigned(30, vdc_selected_register'length)
                                 then
@@ -4163,7 +4256,7 @@ begin
                                     else
                                         mem_state <= state_vdc_burst;
                                     end if;
-                                elsif cpu_addr(15 downto 0) = X"D601" and
+                                elsif acc_addr(15 downto 0) = X"D601" and
                                       vdc_selected_register =
                                           to_unsigned(31, vdc_selected_register'length)
                                 then
@@ -4214,12 +4307,12 @@ begin
                                     dirty_mark_we <= '1';
 
                                     pending_addr <= next_addr;
-                                    pending_cpu_addr <= cpu_addr;
+                                    pending_cpu_addr <= acc_addr;
                                     pending_low <= next_addr(1 downto 0);
                                     pending_read <= '0';
-                                    pending_wdata <= cpu_d_out;
-                                    pending_vpa <= cpu_vpa;
-                                    pending_opfetch <= cpu_opfetch;
+                                    pending_wdata <= acc_d_out;
+                                    pending_vpa <= acc_vpa;
+                                    pending_opfetch <= acc_opfetch;
                                     pending_mirror <= '0';
 
                                     mem_req_i.request <= '1';
@@ -4227,32 +4320,32 @@ begin
                                     mem_req_i.address(1 downto 0) <= "00";
                                     mem_req_i.read_writen <= '0';
                                     mem_req_i.byte_en <= byte_enable(next_addr(1 downto 0));
-                                    mem_req_i.data <= write_data(cpu_d_out, next_addr(1 downto 0));
+                                    mem_req_i.data <= write_data(acc_d_out, next_addr(1 downto 0));
                                     mem_state <= state_req;
-                                elsif cpu_addr(15 downto 0) = X"D601" then
+                                elsif acc_addr(15 downto 0) = X"D601" then
                                     -- Ordinary VDC register writes were already
                                     -- committed to vdc_registers above. Do not
                                     -- mirror them into VDC RAM: the old $1000+
                                     -- register window overlapped real display
                                     -- memory and corrupted bitmap workloads.
                                     mem_state <= state_ready;
-                                elsif (cpu_addr(15 downto 0) = X"D505" and
-                                       c64_mode = '0' and cpu_d_out(6) = '0') or
+                                elsif (acc_addr(15 downto 0) = X"D505" and
+                                       c64_mode = '0' and acc_d_out(6) = '0') or
                                       (reg_echo = '1' and
-                                       (cpu_addr(15 downto 4) = X"D07" or
-                                        cpu_addr(15 downto 4) = X"D0B"))
+                                       (acc_addr(15 downto 4) = X"D07" or
+                                        acc_addr(15 downto 4) = X"D0B"))
                                 then
-                                    pending_addr <= resize(unsigned(cpu_addr), pending_addr'length);
-                                    pending_cpu_addr <= cpu_addr;
+                                    pending_addr <= resize(unsigned(acc_addr), pending_addr'length);
+                                    pending_cpu_addr <= acc_addr;
                                     pending_read <= '0';
-                                    pending_wdata <= cpu_d_out;
+                                    pending_wdata <= acc_d_out;
                                     pending_mirror <= '0';
 
                                     io_req_valid          <= '1';
                                     io_req_rw             <= '0';
                                     io_req_io             <= '0';
-                                    io_req_addr           <= unsigned(cpu_addr(15 downto 0));
-                                    io_req_data           <= cpu_d_out;
+                                    io_req_addr           <= unsigned(acc_addr(15 downto 0));
+                                    io_req_data           <= acc_d_out;
                                     pending_dma_io        <= '0';
 
                                     dbg_echo_count <= dbg_echo_count + 1;
@@ -4277,10 +4370,10 @@ begin
                             -- the model returns the measured $43-class value
                             -- instead. If the C128 path regresses, gate this on
                             -- c64_mode for one LE and take the DRAM copy back.
-                            if mem_read = '1' and is_cpu_port_address(cpu_addr) then
+                            if acc_read = '1' and is_cpu_port_address(acc_addr) then
                                 data_byte := cpu_port_read(cpu_port_ddr,
                                                            cpu_port_data,
-                                                           not cpu_addr(0));
+                                                           not acc_addr(0));
                                 cpu_d_in <= data_byte;
 
                                 mem_state <= state_ready;
@@ -4290,12 +4383,12 @@ begin
                             -- exactly cpu_we. Use the CPU's registered R/W
                             -- output directly; feeding mem_read here pulls the
                             -- VPA/VDA validity cone into physical translation.
-                            next_addr := scpu_memory_address(cpu_addr,
-                                                             cpu_we,
+                            next_addr := scpu_memory_address(acc_addr,
+                                                             acc_we,
                                                              bootmap_enabled,
                                                              hwregs_enabled,
                                                              cpu_rom_vectors,
-                                                             cpu_vpb,
+                                                             acc_vpb,
                                                              c128_mmu_regs,
                                                              c64_mode,
                                                              port_map);
@@ -4310,26 +4403,26 @@ begin
                             -- read. It does NOT reach the real 8502's port latch
                             -- -- that chip is off the bus under /DMA -- and
                             -- never could.
-                            if mem_read = '0' and is_cpu_port_address(cpu_addr) then
-                                if cpu_addr(0) = '0' then
-                                    cpu_port_ddr <= cpu_d_out;
+                            if acc_read = '0' and is_cpu_port_address(acc_addr) then
+                                if acc_addr(0) = '0' then
+                                    cpu_port_ddr <= acc_d_out;
                                     port_map <= cpu_port_data(2 downto 0) or
-                                                not cpu_d_out(2 downto 0);
+                                                not acc_d_out(2 downto 0);
                                 else
-                                    cpu_port_data <= cpu_d_out;
-                                    port_map <= cpu_d_out(2 downto 0) or
+                                    cpu_port_data <= acc_d_out;
+                                    port_map <= acc_d_out(2 downto 0) or
                                                 not cpu_port_ddr(2 downto 0);
                                 end if;
                             end if;
 
                             pending_addr <= next_addr;
-                            pending_cpu_addr <= cpu_addr;
+                            pending_cpu_addr <= acc_addr;
                             pending_low <= next_addr(1 downto 0);
-                            pending_read <= mem_read;
-                            pending_wdata <= cpu_d_out;
+                            pending_read <= acc_read;
+                            pending_wdata <= acc_d_out;
 
-                            if cpu_opfetch = '1' and
-                               cpu_addr(15 downto 0) = X"FF48"
+                            if acc_opfetch = '1' and
+                               acc_addr(15 downto 0) = X"FF48"
                             then
                                 dbg_ff48_source <= "000";
                                 dbg_ff48_source_data <= X"00";
@@ -4338,17 +4431,17 @@ begin
 
                             -- Count every bank-$00 write into the video
                             -- matrix, whether or not it ends up mirrored.
-                            if mem_read = '0' and
-                               cpu_addr(23 downto 16) = X"00" and
-                               cpu_addr(15 downto 10) = "000111"
+                            if acc_read = '0' and
+                               acc_addr(23 downto 16) = X"00" and
+                               acc_addr(15 downto 10) = "000111"
                             then
                                 dbg_wr_1c <= dbg_wr_1c + 1;
                             end if;
 
-                            if mem_read = '0' and mirror_off = '0' and
-                               ((is_cpu_port_address(cpu_addr) and c64_mode = '0') or
-                                (mirror_window(cpu_addr, optim_reg, c64_mode) and
-                                 c128_logical_ram_address(cpu_addr,
+                            if acc_read = '0' and mirror_off = '0' and
+                               ((is_cpu_port_address(acc_addr) and c64_mode = '0') or
+                                (mirror_window(acc_addr, optim_reg, c64_mode) and
+                                 c128_logical_ram_address(acc_addr,
                                     c128_mmu_regs)(23 downto 16) = X"00"))
                             then
                                 pending_mirror <= '1';
@@ -4356,19 +4449,19 @@ begin
                                 pending_mirror <= '0';
                             end if;
                             pending_dma_io <= '0';
-                            if mem_read = '0' and c64_mode = '1' and
-                               cpu_addr(23 downto 16) = X"00" and
-                               cpu_addr(15 downto 12) = X"D"
+                            if acc_read = '0' and c64_mode = '1' and
+                               acc_addr(23 downto 16) = X"00" and
+                               acc_addr(15 downto 12) = X"D"
                             then
                                 dbg_d_ram <= dbg_d_ram + 1;
                             end if;
-                            pending_vpa <= cpu_vpa;
-                            pending_opfetch <= cpu_opfetch;
-                            pending_fetch <= mem_read and (cpu_vpa or cpu_vda);
-                            if mem_read = '1' then
+                            pending_vpa <= acc_vpa;
+                            pending_opfetch <= acc_opfetch;
+                            pending_fetch <= acc_read and (acc_vpa or acc_vda);
+                            if acc_read = '1' then
                                 if pred_valid = '1' and pred_read_q = '1' and
                                    pred_page_ok = '1' and fetch_bypass = '1' and
-                                   unsigned(cpu_addr) = pred_addr and
+                                   unsigned(acc_addr) = pred_addr and
                                    pred_valid_bit_q = '1' and
                                    fetch_cache_tag_q = pred_phys_tag
                                 then
@@ -4379,13 +4472,13 @@ begin
                                     fetch_hit_pulse <= '1';
                                     rdy_q <= '1';
                                     fetch_bypass <= '1';
-                                    if cpu_opfetch = '1' and
-                                       cpu_addr(15 downto 0) = X"FF48"
+                                    if acc_opfetch = '1' and
+                                       acc_addr(15 downto 0) = X"FF48"
                                     then
                                         dbg_ff48_source <= "001";
                                         dbg_ff48_source_data <=
                                             select_byte(fetch_cache_data_q,
-                                                        unsigned(cpu_addr(1 downto 0)));
+                                                        unsigned(acc_addr(1 downto 0)));
                                     end if;
                                     pred_addr <= pred_addr + 1;
                                     mem_state <= state_ready;
@@ -4404,9 +4497,9 @@ begin
                                 mem_req_i.request <= '1';
                                 mem_req_i.address <= next_addr;
                                 mem_req_i.address(1 downto 0) <= "00";
-                                mem_req_i.read_writen <= mem_read;
+                                mem_req_i.read_writen <= acc_read;
                                 mem_req_i.byte_en <= byte_enable(next_addr(1 downto 0));
-                                mem_req_i.data <= write_data(cpu_d_out, next_addr(1 downto 0));
+                                mem_req_i.data <= write_data(acc_d_out, next_addr(1 downto 0));
                                 mem_state <= state_req;
                             end if;
 
@@ -4420,11 +4513,12 @@ begin
                             -- the variable after NEXT hit instead of paying
                             -- a DDR round trip: measured before this, the
                             -- BASIC loop missed about as often as it wrote.
-                            if mem_read = '0' then
+                            if acc_read = '0' then
                                 fetch_upd_pending <= '1';
                             end if;
                             end if;
                         end if;
+                    end if;
                     end if;
 
                 when state_private_wait =>

@@ -7,6 +7,13 @@ use work.dma_bus_pkg.all;
 
 entity slot_master_v4 is
 generic (
+    -- Clock-dependent choices; the defaults are the measured ones for a
+    -- 62.5 MHz clock (16 ns) with a 125 MHz clock_2x, which the times quoted
+    -- in this file assume.
+    g_post_hold                 : natural := 8;     -- clocks, 128 ns
+    g_tap_c64_io                : natural := 3;     -- clocks before the end of
+    g_tap_jiffy                 : natural := 5;     -- the cycle, plus one
+    g_rwn_first_tap             : natural := 1;     -- c64_rwn_delay = "00"
     g_start_in_stopped_state    : boolean := false );
 port (
     clock           : in  std_logic;
@@ -106,7 +113,7 @@ architecture gideon of slot_master_v4 is
     signal drive_ah     : std_logic;
     signal drive_al     : std_logic;
 
-    constant c_post_hold     : natural := 8; -- 128 ns in C128 mode
+    constant c_post_hold     : natural := g_post_hold; -- C128 mode
     signal hold_reload   : natural range 0 to 15;
     signal addr_lead     : unsigned(1 downto 0);
     signal addr_early    : std_logic := '0';
@@ -349,9 +356,9 @@ begin
                             when others => read_data_i <= data_d(5);
                             end case;
                         elsif c64_io_read_i = '1' then
-                            read_data_i <= data_d(3);
+                            read_data_i <= data_d(g_tap_c64_io);
                         elsif early_read_i = '1' then
-                            read_data_i <= data_d(5);
+                            read_data_i <= data_d(g_tap_jiffy);
                         else
                             read_data_i <= data_d(1);
                         end if;
@@ -492,10 +499,10 @@ begin
     begin
         if falling_edge(clock_2x) then
             case c64_rwn_delay is
-            when "00" => write_ready := c64_rwn_write_pipe(1); -- +20 ns
-            when "01" => write_ready := c64_rwn_write_pipe(2); -- +28 ns
-            when "10" => write_ready := c64_rwn_write_pipe(3); -- +36 ns
-            when others => write_ready := c64_rwn_write_pipe(4); -- +44 ns
+            when "00" => write_ready := c64_rwn_write_pipe(g_rwn_first_tap);     -- +20 ns
+            when "01" => write_ready := c64_rwn_write_pipe(g_rwn_first_tap + 1); -- +28 ns
+            when "10" => write_ready := c64_rwn_write_pipe(g_rwn_first_tap + 2); -- +36 ns
+            when others => write_ready := c64_rwn_write_pipe(g_rwn_first_tap + 3); -- +44 ns
             end case;
 
             if reset = '1' or c64_io_early_read = '0' or
